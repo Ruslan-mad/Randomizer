@@ -359,26 +359,4 @@ public sealed partial class SceneControl : FrameworkElement
         foreach (var side in new[] { -.46, .46 })
             dc.DrawRoundedRectangle(Brushes.Silver, null, new(x + side * w - w * .012, y - h * .04, w * .024, h * .08), 2, 2);
     }
-
-    private static void Confetti(DrawingContext dc, SceneTheme theme, double seconds)
-    {
-        string[] palette = theme switch
-        {
-            SceneTheme.Premium => ["#FFF4CF", "#F8B554", "#FFF4A2"],
-            SceneTheme.Neon => ["#16E8FF", "#FF44FC", "#8D66FF"],
-            _ => ["#0D67FF", "#FF4068", "#FE6B24", "#1AC3B1"]
-        };
-        dc.PushOpacity(Math.Min(1, 3 - seconds));
-        for (int i = 0; i < 126; i++)
-        {
-            double x = i * 583 % 1920 + 34 * Math.Sin(seconds * 3 + i);
-            double y = (i * 101 + seconds * (196 + i * 7 % 249)) % 1160 - 40;
-            if (x is > 150 and < 1770 && y is > 92 and < 945) continue;
-            var size = 8 + i % 17;
-            dc.PushTransform(new RotateTransform(i * 42 + seconds * 174, x, y));
-            dc.DrawRectangle(StageArt.Ink(palette[i % palette.Length]), null, new Rect(x, y, size, size * .45));
-            dc.Pop();
-        }
-        dc.Pop();
-    }
 }

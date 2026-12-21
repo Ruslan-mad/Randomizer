@@ -73,10 +73,23 @@ internal static partial class Program
                 Check(variants.Count == 4, $"{theme} — четыре разных анимации, кадры ТВ и предпросмотра совпадают.");
                 frame.Phase = ScenePhase.Winner;
                 frame.Numbers.Add(42);
+                frame.Seconds = .7;
                 Save(Render(tv, 1920, 1080), "tv-" + theme);
+                var plain = Pixels(Render(tv, 640, 360));
+                frame.Celebration = true;
+                var festive = Pixels(Render(tv, 640, 360));
+                Check(festive.SequenceEqual(Pixels(Render(preview, 640, 360))) && !festive.SequenceEqual(plain),
+                    $"{theme} — конфетти видны и синхронны на обоих экранах.");
+                Save(Render(tv, 1920, 1080), "confetti-" + theme);
+                frame.Seconds = 1.15;
+                Check(!festive.SequenceEqual(Pixels(Render(tv, 640, 360))), $"{theme} — конфетти движутся.");
+                frame.Seconds = 3;
+                Check(plain.SequenceEqual(Pixels(Render(tv, 640, 360))), $"{theme} — через три секунды эффект завершён.");
+                frame.Celebration = false;
             }
             controller.Apply(StageScene.Draw, SceneDesign.BuiltIn(StageScene.Draw, SceneTheme.Premium));
             frame.Celebration = true;
+            frame.Seconds = .7;
             Save(Render(tv, 1920, 1080), "23-tv-celebration");
             frame.Numbers.Add(83);
             frame.Numbers.Add(97);
