@@ -35,6 +35,8 @@ public partial class MainWindow
         UseCountdown.IsChecked = p.Countdown;
         ModeBox.SelectedIndex = p.Timed ? 0 : 1;
         AnimationBox.SelectedItem = p.Animation;
+        TextSpeedSlider.Value = p.TextSpeed;
+        TextSpeedValue.Text = $"{p.TextSpeed}/с";
         LayoutBox.SelectedIndex = p.Grid ? 1 : 0;
         RestoreLast.IsChecked = p.Restore;
         OpenOnLaunch.IsChecked = p.AutoOpen;
@@ -47,6 +49,7 @@ public partial class MainWindow
         Frame.Digits = Math.Max(1, p.To.ToString().Length);
         Frame.Count = p.Count;
         Frame.Animation = p.Animation;
+        Frame.TextSpeed = p.TextSpeed;
         ShowPhotoNamesBox.IsChecked = p.ShowPhotoNames;
         Frame.ShowPhotoNames = p.ShowPhotoNames;
         loading = false;
@@ -69,6 +72,7 @@ public partial class MainWindow
         if (CanEdit)
         {
             Frame.Animation = (string)AnimationBox.SelectedItem;
+            Frame.TextSpeed = (int)Math.Round(TextSpeedSlider.Value);
             Frame.GridLayout = LayoutBox.SelectedIndex == 1;
             if (state == Live.Ready)
             {
@@ -107,6 +111,7 @@ public partial class MainWindow
         Frame.ShowPhotoNames = p.ShowPhotoNames;
         if (!practice)
         {
+            p.TextSpeed = Math.Clamp((int)Math.Round(TextSpeedSlider.Value), 1, 12);
             var selectedKind = Math.Clamp(KindBox.SelectedIndex, 0, 6);
             if (selectedKind < 2 || CurrentEntryTextValid(selectedKind))
             {

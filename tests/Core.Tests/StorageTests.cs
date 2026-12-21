@@ -148,6 +148,40 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public void PublishedBackupContainsEachCommittedStepWithoutSidecars()
+    {
+        using var store = _data.Open();
+        var engine = new DrawEngine(store);
+        void CheckCopy(long attempts, long draws, long revealed)
+        {
+            Assert.Null(store.BackupWarning);
+            Assert.Empty(Directory.GetFiles(_data.Folder, "*.tmp*"));
+            string snapshot = Path.Combine(_data.Folder, "isolated-copy.sqlite3");
+            File.Copy(_data.Backup, snapshot, overwrite: true);
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = snapshot, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+            }.ToString());
+            db.Open();
+            using var query = db.CreateCommand();
+            query.CommandText = "PRAGMA journal_mode";
+            Assert.Equal("delete", query.ExecuteScalar());
+            query.CommandText = "PRAGMA quick_check";
+            Assert.Equal("ok", query.ExecuteScalar());
+            query.CommandText = "SELECT (SELECT count(*) FROM attempts), count(*), coalesce(sum(revealed),0) FROM draws";
+            using var result = query.ExecuteReader();
+            Assert.True(result.Read());
+            Assert.Equal((attempts, draws, revealed), (result.GetInt64(0), result.GetInt64(1), result.GetInt64(2)));
+        }
+        engine.Start(new(1, 1));
+        CheckCopy(1, 0, 0);
+        Assert.True(engine.Stop());
+        CheckCopy(0, 1, 0);
+        engine.MarkRevealed();
+        CheckCopy(0, 1, 1);
+    }
+
+    [Fact]
     public void BackupFailureDoesNotInvalidateCommittedState()
     {
         using var store = _data.Open();

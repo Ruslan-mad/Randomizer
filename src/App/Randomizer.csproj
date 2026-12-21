@@ -2,7 +2,7 @@
   <PropertyGroup>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Randomizer.ico</ApplicationIcon>
-    <Version>1.3.0</Version>
+    <Version>1.3.1</Version>
     <GitHubRepository Condition="'$(GitHubRepository)' == ''">Ruslan-mad/Randomizer</GitHubRepository>
     <AssemblyTitle>Рандомайзер</AssemblyTitle>
     <Product>Рандомайзер</Product>

@@ -17,6 +17,7 @@ public sealed partial class AppearanceEditorControl
 
     private void Properties()
     {
+        ClosePalette();
         _props.Children.Clear();
         _position = null;
         var layer = Selected;
@@ -119,29 +120,36 @@ public sealed partial class AppearanceEditorControl
             Properties();
         }));
         Add("Заливка", fill);
+        void SetFill(string color, object key, bool end)
+        {
+            Update(l => end ? l with { EndColor = color } : l with { Color = color }, gesture: key);
+            if (Selected is { } updated)
+                swatch.Background = updated.EndColor is { } fade
+                    ? new LinearGradientBrush(Ink(updated.Color).Color, Ink(fade).Color, 90) : Ink(updated.Color);
+        }
         if (!layer.Gold)
         {
-            Add("Цвет", ColorBox(layer.Color, c => Update(l => l with { Color = c })));
-            if (layer.EndColor != null) Add("Переход", ColorBox(layer.EndColor, c => Update(l => l with { EndColor = c })));
+            Add("Цвет", ColorBox(layer.Color, (c, key) => SetFill(c, key, false)));
+            if (layer.EndColor != null) Add("Переход", ColorBox(layer.EndColor, (c, key) => SetFill(c, key, true)));
         }
         Toggle("Обводка", layer.Stroke > 0, on => Update(l => l with { Stroke = on ? 4 : 0 }), true);
         if (layer.Stroke > 0)
         {
             Range("Толщина", layer.Stroke, 1, 50, (v, key) => Update(l => l with { Stroke = v }, gesture: key));
-            Add("Цвет", ColorBox(layer.StrokeColor, c => Update(l => l with { StrokeColor = c })));
+            Add("Цвет", ColorBox(layer.StrokeColor, (c, key) => Update(l => l with { StrokeColor = c }, gesture: key)));
         }
         Toggle("Тень", layer.Shadow > 0, on => Update(l => l with { Shadow = on ? 12 : 0 }), true);
         if (layer.Shadow > 0)
         {
             Range("Смещение", layer.Shadow, 1, 80, (v, key) => Update(l => l with { Shadow = v }, gesture: key));
             Range("Размытие", layer.ShadowBlur, 0, 60, (v, key) => Update(l => l with { ShadowBlur = v }, gesture: key));
-            Add("Цвет", ColorBox(layer.ShadowColor, c => Update(l => l with { ShadowColor = c })));
+            Add("Цвет", ColorBox(layer.ShadowColor, (c, key) => Update(l => l with { ShadowColor = c }, gesture: key)));
         }
         Toggle("Свечение", layer.Glow > 0, on => Update(l => l with { Glow = on ? 14 : 0 }), true);
         if (layer.Glow > 0)
         {
             Range("Радиус", layer.Glow, 1, 70, (v, key) => Update(l => l with { Glow = v }, gesture: key));
-            Add("Цвет", ColorBox(layer.GlowColor, c => Update(l => l with { GlowColor = c })));
+            Add("Цвет", ColorBox(layer.GlowColor, (c, key) => Update(l => l with { GlowColor = c }, gesture: key)));
         }
         Range("Интервал", layer.Tracking, 0, 80, (v, key) => Update(l => l with { Tracking = v }, gesture: key));
         if (layer.Kind == "Text")
@@ -197,25 +205,6 @@ public sealed partial class AppearanceEditorControl
         return input;
     }
 
-    private static DockPanel ColorBox(string color, Action<string> set)
-    {
-        var row = new DockPanel();
-        var sample = new Border { Width = 48, Background = Ink(color), Margin = new(0, 2, 6, 2), CornerRadius = new(4) };
-        var input = new TextBox { Text = color, MaxLength = 7, ToolTip = "Цвет в формате #RRGGBB" };
-        Place(row, sample, Dock.Left);
-        row.Children.Add(input);
-        input.TextChanged += (_, _) =>
-        {
-            var hex = input.Text.Trim().TrimStart('#');
-            if (hex.Length != 6 || !hex.All(Uri.IsHexDigit)) return;
-            color = "#" + hex;
-            set(color);
-            sample.Background = Ink(color);
-        };
-        input.LostKeyboardFocus += (_, _) => input.Text = color;
-        return row;
-    }
-
     private void Toggle(string text, bool current, Action<bool> set, bool refresh = false)
     {
         var check = new CheckBox { Content = text, IsChecked = current, Margin = new(0, 8, 6, 8), MinHeight = 28 };
@@ -260,9 +249,9 @@ public sealed partial class AppearanceEditorControl
         }
         _props.Children.Add(tabs);
         if (s.Background is Backdrop.Solid or Backdrop.Gradient)
-            Add("Цвет", ColorBox(s.Color, c => SetStyle(Design.Style with { Color = c })));
+            Add("Цвет", ColorBox(s.Color, (c, key) => SetStyle(Design.Style with { Color = c }, key)));
         if (s.Background == Backdrop.Gradient)
-            Add("Переход", ColorBox(s.EndColor, c => SetStyle(Design.Style with { EndColor = c })));
+            Add("Переход", ColorBox(s.EndColor, (c, key) => SetStyle(Design.Style with { EndColor = c }, key)));
         if (s.Background is Backdrop.Image or Backdrop.Video)
         {
             var b = Button(Label(Path.GetFileName(s.File) ?? "Выбрать файл"), () => PickMedia(s.Background.ToString()));
@@ -304,13 +293,18 @@ public sealed partial class AppearanceEditorControl
         _props.Children.Add(toolbar);
         _props.Children.Add(time);
         bool changing = false;
-        slider.ValueChanged += (_, _) => { if (!changing) player.Position = TimeSpan.FromSeconds(slider.Value); };
+        slider.ValueChanged += (_, _) =>
+        {
+            if (!changing && _controller.Player(Design.Style) == player)
+                _controller.Seek(style, TimeSpan.FromSeconds(slider.Value));
+        };
         _position = () =>
         {
             if (!IsVisible || _controller.Player(Design.Style) != player) return;
             changing = true;
-            if (!slider.IsMouseCaptureWithin) slider.Value = player.Position.TotalSeconds;
-            time.Text = $"{player.Position:hh\\:mm\\:ss}   /   {TimeSpan.FromSeconds(slider.Maximum):hh\\:mm\\:ss}";
+            var position = _controller.EditorPosition(style, player);
+            if (!slider.IsMouseCaptureWithin) slider.Value = position.TotalSeconds;
+            time.Text = $"{position:hh\\:mm\\:ss}   /   {TimeSpan.FromSeconds(slider.Maximum):hh\\:mm\\:ss}";
             pause.Content = _controller.Paused(style) ? "Пуск" : "Пауза";
             changing = false;
         };

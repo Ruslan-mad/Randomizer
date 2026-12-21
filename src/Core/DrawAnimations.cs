@@ -4,6 +4,10 @@ public static class DrawAnimations
 {
     public static IReadOnlyList<string> Text { get; } = Array.AsReadOnly(new[]
     {
+        "Магнит",
+        "Буквопад",
+        "Шифр",
+        "Неоновый сбой",
         "Лента имён",
         "Наплыв",
         "Печатная машинка",

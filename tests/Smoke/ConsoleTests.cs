@@ -20,6 +20,7 @@ internal static partial class Program
         Check(Field<ComboBox>("KindBox").SelectedIndex == 1 && Field<NumberField>("CountBox").Value == 4 &&
             Field<NumberField>("FromBox").Value == 12 && Field<NumberField>("ToBox").Value == 88,
             "Старая настройка взвешенного режима безопасно открывается как числа и сохраняет остальные параметры.");
+        Check(Field<Slider>("TextSpeedSlider").Value == 5, "Старый файл настроек получает скорость текста по умолчанию 5/с.");
         window.Close(); Pump(100);
     }
 
@@ -39,17 +40,32 @@ internal static partial class Program
             Field<ComboBox>("KindBox").SelectedIndex = item.Index;
             Field<TextBox>("EntriesInput").Text = item.Input;
             if (item.Index == 6) Field<TextBox>("ParticipantInput").Text = "Алиса";
-            if (item.Index == 2) Capture("mode-names");
+            if (item.Index == 2)
+            {
+                Check(Field<Slider>("TextSpeedSlider").IsVisible && Field<TextBlock>("TextSpeedValue").Text == "5/с",
+                    "Ползунок скорости виден только для текста и начинается с 5/с.");
+                Field<Slider>("TextSpeedSlider").Value = 9;
+                Field<ComboBox>("AnimationBox").SelectedItem = "Магнит";
+                Capture("mode-names");
+            }
             if (item.Index == 5) Capture("mode-teams");
             Pump(120);
             Check(Field<CheckBox>("NoRepeatsBox").IsVisible == (item.Index != 5), $"Видимость фильтра исключений соответствует режиму {item.Index}.");
             Click("StartButton");
             Check(Frame.Phase == ScenePhase.Running && Frame.Candidates.Count > 0, $"Режим {item.Index} показывает список и запускается. Phase={Frame.Phase}; проблема={Field<TextBlock>("Problem").Text}");
+            if (item.Index == 2) Check(Frame.TextSpeed == 9, "Скорость из пульта передана сцене.");
             Pump(120);
             Click("StartButton");
             Until(() => Frame.Phase == ScenePhase.Winner, $"Режим {item.Index} завершил показ.");
             Until(() => Field<Button>("ReplayLast").IsEnabled, $"Режим {item.Index} подтвердил показ.");
             Check(Frame.Results.Count == item.ResultCount, $"Режим {item.Index} показал ожидаемое число результатов.");
+            if (item.Index == 2)
+            {
+                var winner = Frame.Results.ToArray();
+                Field<Slider>("TextSpeedSlider").Value = 12;
+                Check(Frame.Results.SequenceEqual(winner), "Смена скорости не меняет уже показанного победителя.");
+                Field<Slider>("TextSpeedSlider").Value = 9;
+            }
             Pump(260);
             if (item.Index == 4) Check(Frame.Results[0].Label is "Билет-0007" or "AB-009", "Билет сохранён как текст с префиксом и нулями.");
             if (item.Index == 5) Check(Frame.Results.Select(x => x.Group).Distinct().Count() == 2, "Команды содержат всех участников и группы.");
@@ -67,6 +83,9 @@ internal static partial class Program
         Click("RehearsalBox");
         Check(Field<ComboBox>("KindBox").SelectedIndex == 1 && Field<NumberField>("CountBox").Value == 3,
             "После репетиции восстановлены боевой режим и число результатов.");
+        Field<ComboBox>("KindBox").SelectedIndex = 2;
+        Field<Slider>("TextSpeedSlider").Value = 9;
+        Pump(350);
         Field<ComboBox>("KindBox").SelectedIndex = 5;
         var savedTeamFields = Descendants<TextBox>(Field<StackPanel>("TeamNamesPanel")).ToArray();
         savedTeamFields[0].Text = "Оранжевые"; savedTeamFields[1].Text = "Фиолетовые";
@@ -74,11 +93,22 @@ internal static partial class Program
         Field<ComboBox>("KindBox").SelectedIndex = 1;
         Pump(350);
         Field<ComboBox>("KindBox").SelectedIndex = 2;
-        Field<ComboBox>("AnimationBox").SelectedItem = "Волна";
         Field<ComboBox>("KindBox").SelectedIndex = 1;
-        Field<ComboBox>("AnimationBox").SelectedItem = "Перебор";
+        Field<ComboBox>("AnimationBox").SelectedItem = DrawAnimations.Numeric[0];
         Field<ComboBox>("KindBox").SelectedIndex = 2;
-        Check(Field<ComboBox>("AnimationBox").SelectedItem as string == "Волна", "Эффекты текста и чисел хранятся отдельно при переключении.");
+        foreach (var animation in DrawAnimations.Text)
+        {
+            Field<ComboBox>("AnimationBox").SelectedItem = animation;
+            Field<ComboBox>("KindBox").SelectedIndex = 1;
+            Check(Field<ComboBox>("AnimationBox").SelectedItem as string == DrawAnimations.Numeric[0] &&
+                !Field<DockPanel>("TextSpeedOptions").IsVisible,
+                $"Текстовый эффект «{animation}» не меняет числовую настройку и скрывает скорость в числах.");
+            Field<ComboBox>("KindBox").SelectedIndex = 2;
+            Check(Field<ComboBox>("AnimationBox").SelectedItem as string == animation &&
+                Field<DockPanel>("TextSpeedOptions").IsVisible,
+                $"Эффект «{animation}» восстановлен после переключения режима.");
+        }
+        Field<ComboBox>("AnimationBox").SelectedItem = "Волна";
         Pump(350);
         Field<ComboBox>("KindBox").SelectedIndex = 2;
         Field<TextBox>("EntriesInput").Text = "Имя для очистки";

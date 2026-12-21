@@ -194,13 +194,32 @@ public sealed class AppearanceController : IDisposable
 
     internal void Pause(StageStyle style, bool paused)
     {
-        if (Player(style) == null) return;
-        if (paused) _paused.Add(style.File!);
-        else _paused.Remove(style.File!);
+        if (Player(style) is not { } player) return;
+        var path = style.File!;
+        if (paused) _paused.Add(path);
+        else
+        {
+            _paused.Remove(path);
+            if (_ended.Remove(path)) player.Position = TimeSpan.Zero;
+        }
         SyncPlayers();
     }
 
-    internal bool Paused(StageStyle style) => style.File != null && _paused.Contains(style.File);
+    internal bool Paused(StageStyle style) => style.File is { } path && (_paused.Contains(path) || _ended.Contains(path));
+
+    // Some video codecs scrub to the nearest key frame while paused.
+    private readonly Dictionary<string, TimeSpan> _pausedSeeks = [];
+    internal TimeSpan EditorPosition(StageStyle style, MediaPlayer player) =>
+        _pausedSeeks.GetValueOrDefault(style.File!, player.Position);
+
+    internal void Seek(StageStyle style, TimeSpan position)
+    {
+        if (Player(style) is not { } player) return;
+        // Seeking a stopped clip selects its new start position without starting playback.
+        if (_ended.Remove(style.File!)) _paused.Add(style.File!);
+        if (_paused.Contains(style.File!)) _pausedSeeks[style.File!] = position;
+        player.Position = position;
+    }
 
     // Замена возможна только после успешного открытия и проверки видеопотока.
     internal async Task<bool> PrepareVideo(StageScene scene, string path)
@@ -230,10 +249,7 @@ public sealed class AppearanceController : IDisposable
             {
                 if (_disposed || _players.GetValueOrDefault(path) != player) return;
                 _ended.Add(path);
-                var style = VisibleVideo(path) ?? AssignedVideo(path);
-                if (style?.Loop != true) _paused.Add(path);
-                _playing.Remove(path);
-                SyncPlayers();
+                SyncPlayer(path, player);
             };
             _players.Add(path, player);
             return true;
@@ -284,6 +300,7 @@ public sealed class AppearanceController : IDisposable
     private void ForgetPlayer(string path, MediaPlayer player)
     {
         _players.Remove(path);
+        _pausedSeeks.Remove(path);
         _paused.Remove(path);
         _playing.Remove(path);
         _ended.Remove(path);
@@ -300,20 +317,26 @@ public sealed class AppearanceController : IDisposable
                 continue;
             }
 
-            var live = LiveVideo(path);
-            bool audible = live is { Volume: > 0 } && player.HasAudio;
-            player.IsMuted = !audible;
-            player.Volume = audible ? Math.Clamp(live!.Volume, 0, 1) : 0;
-            if (!_paused.Contains(path) && (live != null || VisibleVideo(path) != null))
-            {
-                if (!_playing.Add(path)) continue;
-                if (_ended.Remove(path) && player.NaturalDuration.HasTimeSpan &&
-                    player.Position >= player.NaturalDuration.TimeSpan - TimeSpan.FromMilliseconds(50))
-                    player.Position = TimeSpan.Zero;
-                player.Play();
-            }
-            else if (_playing.Remove(path)) player.Pause();
+            SyncPlayer(path, player);
         }
+    }
+
+    private void SyncPlayer(string path, MediaPlayer player)
+    {
+        var live = LiveVideo(path);
+        bool audible = live is { Volume: > 0 } && player.HasAudio;
+        player.IsMuted = !audible;
+        player.Volume = audible ? Math.Clamp(live!.Volume, 0, 1) : 0;
+        var visible = live ?? VisibleVideo(path);
+        if (visible != null && !_paused.Contains(path) && (!_ended.Contains(path) || visible.Loop))
+        {
+            bool restart = _ended.Remove(path);
+            if (!_playing.Add(path) && !restart) return;
+            if (restart) player.Position = TimeSpan.Zero;
+            player.Play();
+            if (_pausedSeeks.Remove(path, out var target)) player.Position = target;
+        }
+        else if (_playing.Remove(path)) player.Pause();
     }
 
     private string SettingsPath => Path.Combine(DataPath, "appearance.json");

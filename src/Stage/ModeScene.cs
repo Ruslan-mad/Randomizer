@@ -11,7 +11,7 @@ public sealed partial class SceneControl
 {
     private static bool DrawMode(DrawingContext dc, StageLayer layer, SceneFrame f)
     {
-        var area = layer.Bounds;
+        var area = f.SessionSummary ? SummaryLayout.DisplayArea(layer) : layer.Bounds;
         var ink = StageArt.Ink(layer.Color);
         if (f.Phase == ScenePhase.Ready)
         {
@@ -23,7 +23,7 @@ public sealed partial class SceneControl
         if (items.Count == 0) return false;
         if (running && f.Kind != "Photos")
         {
-            DrawTextSelection(dc, layer, ink, items, f.Animation, f.Seconds);
+            DrawTextSelection(dc, layer, ink, items, f.Animation, f.Seconds, f.TextSpeed);
             return false;
         }
         bool settle = !running && f.Kind != "Photos" && f.Settling && !f.SessionSummary && f.Seconds < SettleSeconds;
@@ -41,7 +41,10 @@ public sealed partial class SceneControl
 
         int count = running ? 1 : items.Count;
         int cols = Math.Min(count, Math.Max(1, (int)Math.Ceiling(Math.Sqrt(count * area.Width / area.Height / 2.5))));
-        if (f.SessionSummary && f.Kind != "Photos") cols = Math.Min(2, count);
+        if (f.SessionSummary)
+            cols = f.SummaryColumns > 0
+                ? Math.Min(f.SummaryColumns, count)
+                : SummaryLayout.Plan(items, area.Width, area.Height, f.Kind == "Photos", f.ShowPhotoNames).Columns;
         int rows = (count + cols - 1) / cols;
         bool ready = true;
         double step = f.Seconds * 6;
@@ -145,8 +148,15 @@ public sealed partial class SceneControl
         }
         if (kind == "Prizes" && !string.IsNullOrWhiteSpace(item.Group))
         {
-            ModeText(dc, item.Group, new(area.X, area.Y + area.Height * .65, area.Width, area.Height * .25), layer, ink, area.Height * .095);
-            area = new(area.X, area.Y + area.Height * .12, area.Width, area.Height * .52);
+            bool summary = f.SessionSummary;
+            double recipientTop = summary ? .61 : .65;
+            double recipientHeight = summary ? .34 : .25;
+            double recipientFont = summary ? .25 : .095;
+            ModeText(dc, item.Group,
+                new(area.X, area.Y + area.Height * recipientTop, area.Width, area.Height * recipientHeight),
+                layer, ink, area.Height * recipientFont, false);
+            area = new(area.X, area.Y + area.Height * (summary ? .04 : .12), area.Width,
+                area.Height * (summary ? .54 : .52));
         }
         ModeText(dc, item.Label, area, layer, ink, area.Height * .63, kind != "Prizes");
         return ready;

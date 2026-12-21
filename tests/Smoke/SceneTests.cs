@@ -8,6 +8,40 @@ internal static partial class Program
 {
     private static void CheckScenes(string root)
     {
+        foreach (int refreshRate in new[] { 60, 75, 120, 144 })
+        {
+            long nextTick = -1;
+            var displayed = new List<long>();
+            int totalTicks = refreshRate * 3;
+            for (int i = 0; i <= totalTicks; i++)
+            {
+                long stamp = (long)i * TimeSpan.TicksPerSecond / refreshRate;
+                if (SceneControl.TickDue(ref nextTick, stamp, TimeSpan.TicksPerSecond / 60)) displayed.Add(stamp);
+            }
+            long expected = 180;
+            long maxGap = displayed.Zip(displayed.Skip(1), (a, b) => b - a).DefaultIfEmpty(0).Max();
+            long allowedGap = ((refreshRate + 59L) / 60) * TimeSpan.TicksPerSecond / refreshRate + 2;
+            Check(Math.Abs(displayed.Count - expected) <= 1 && maxGap <= allowedGap,
+                $"Анимация держит около 60 Гц при частоте экрана {refreshRate} Гц.");
+
+            long lowPowerTick = -1;
+            var lowPowerFrames = new List<long>();
+            long lowPowerInterval = TimeSpan.FromSeconds(.032).Ticks;
+            for (int i = 0; i <= totalTicks; i++)
+            {
+                long stamp = (long)i * TimeSpan.TicksPerSecond / refreshRate;
+                if (SceneControl.TickDue(ref lowPowerTick, stamp, lowPowerInterval)) lowPowerFrames.Add(stamp);
+            }
+            long lowPowerGap = lowPowerFrames.Zip(lowPowerFrames.Skip(1), (a, b) => b - a).DefaultIfEmpty(0).Max();
+            long lowPowerAllowedGap = (long)Math.Ceiling((double)lowPowerInterval * refreshRate / TimeSpan.TicksPerSecond) *
+                TimeSpan.TicksPerSecond / refreshRate + 2;
+            Check(lowPowerGap >= lowPowerInterval - 2 && lowPowerGap <= lowPowerAllowedGap &&
+                lowPowerFrames.Count <= 95 && lowPowerFrames.Count >= 3 * TimeSpan.TicksPerSecond / lowPowerAllowedGap - 1,
+                $"Режим экономии держит интервал 32 мс на экране {refreshRate} Гц.");
+        }
+        Check(!SceneControl.AffectsScene(nameof(SceneFrame.Progress)) && SceneControl.AffectsScene(nameof(SceneFrame.Phase)),
+            "Изменение таймера не перерисовывает сцену; смена фазы перерисовывает.");
+
         string data = Path.Combine(root, "Appearance");
         using (var controller = new AppearanceController(data))
         {
@@ -192,6 +226,23 @@ internal static partial class Program
             var rendered = Pixels(Render(preview, 640, 360));
             Check(rendered.SequenceEqual(Pixels(Render(tv, 640, 360))), $"Синхронный показ целых чисел: {animations[i]}.");
             Save(Render(preview, 1920, 1080), $"number-range-{i + 1}");
+        }
+        frame.Animation = "По разрядам";
+        foreach (var (from, to) in new[] { (7, 7), (123, 123), (1, 150) })
+        {
+            frame.StartNumberAnimation(from, to);
+            byte[]? previous = null;
+            for (int tick = 0; tick < 8; tick++)
+            {
+                // All eight frames share AnimationRow(0). Only the moving highlight can change them.
+                frame.Seconds = tick / 60d;
+                var pixels = Pixels(Render(preview, 640, 360));
+                if (previous != null && previous.SequenceEqual(pixels))
+                    throw new InvalidOperationException($"Подсветка остановилась: {from}…{to}, кадр {tick}.");
+                previous = pixels;
+            }
+            Check(previous!.SequenceEqual(Pixels(Render(tv, 640, 360))),
+                $"По разрядам: восемь движущихся кадров внутри одного значения, ТВ совпадает ({from}…{to}).");
         }
         frame.StartNumberAnimation(0, 999_999_999);
         frame.Count = 100;

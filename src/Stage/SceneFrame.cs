@@ -18,9 +18,11 @@ public sealed class SceneFrame : INotifyPropertyChanged
     private SceneTheme _theme = SceneTheme.Premium;
     private string _title = "ВЫИГРЫШНЫЙ НОМЕР";
     private string _animation = "Перебор";
+    private int _textSpeed = 5;
     private int _digits = 3;
     private int _count = 1;
     private bool _gridLayout;
+    private int _summaryColumns;
     private int _countdown;
     private double _progress;
     private bool _showIntro;
@@ -43,9 +45,11 @@ public sealed class SceneFrame : INotifyPropertyChanged
     public PhotoPreloader Photos { get; } = new();
     public bool ShowPhotoNames { get => _showPhotoNames; set => Set(ref _showPhotoNames, value); }
     public ObservableCollection<int> Numbers { get; } = [];
+
     internal readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
     internal double Seconds { get; set; }
     internal long LastTick { get; set; } = -1;
+    internal long NextTick { get; set; } = -1;
     public ScenePhase Phase
     {
         get => _phase;
@@ -56,15 +60,18 @@ public sealed class SceneFrame : INotifyPropertyChanged
             Clock.Restart();
             Seconds = 0;
             LastTick = -1;
+            NextTick = -1;
             Set(ref _phase, value);
         }
     }
     public SceneTheme Theme { get => _theme; set => Set(ref _theme, value); }
     public string Title { get => _title; set => Set(ref _title, value ?? string.Empty); }
     public string Animation { get => _animation; set => Set(ref _animation, value ?? "Перебор"); }
+    public int TextSpeed { get => _textSpeed; set => Set(ref _textSpeed, Math.Clamp(value, 1, 12)); }
     public int Digits { get => _digits; set => Set(ref _digits, Math.Clamp(value, 1, 9)); }
     public int Count { get => _count; set => Set(ref _count, Math.Clamp(value, 1, 100)); }
     public bool GridLayout { get => _gridLayout; set => Set(ref _gridLayout, value); }
+    public int SummaryColumns { get => _summaryColumns; set => Set(ref _summaryColumns, Math.Clamp(value, 0, 100)); }
     public int Countdown { get => _countdown; set => Set(ref _countdown, Math.Max(0, value)); }
     public double Progress { get => _progress; set => Set(ref _progress, Math.Clamp(value, 0, 1)); }
     public bool ShowIntro { get => _showIntro; set => Set(ref _showIntro, value); }

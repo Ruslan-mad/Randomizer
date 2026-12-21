@@ -18,6 +18,7 @@ internal sealed record Preferences
     public int CountdownSeconds { get; set; } = 3;
     public string Animation { get; set; } = "Барабаны";
     public string TextAnimation { get; set; } = "Лента имён";
+    public int TextSpeed { get; set; } = 5;
     public bool ShowPhotoNames { get; set; } = true;
     public int? KindIndex { get; set; }
     public Dictionary<string, string> EntriesByKind { get; set; } = new();
@@ -40,7 +41,7 @@ internal sealed record Preferences
         var p = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(file));
         if (p == null || p.From < 0 || p.To > 999999999 || p.From > p.To || p.Count is < 1 or > 100 ||
             p.Digits is < 1 or > 9 || p.Seconds is < 1 or > 86400 || p.CountdownSeconds is < 1 or > 3600 ||
-            !DrawAnimations.Numeric.Contains(p.Animation, StringComparer.Ordinal) || !DrawAnimations.Text.Contains(p.TextAnimation, StringComparer.Ordinal) || p.KindIndex is < 0 or > 7 || p.TeamCount is < 2 or > 10 || p.TeamNames == null || p.TeamNames.Length > 10 || p.TeamNames.Any(x => x == null || x.Length > 32 || x.Contains('\r') || x.Contains('\n')) || p.EntriesByKind == null || p.EntriesByKind.Count > 8 || p.EntriesByKind.Any(x => !int.TryParse(x.Key, out var i) || i is < 2 or > 7 || x.Value is null || x.Value.Length > 30000) ||
+            !DrawAnimations.Numeric.Contains(p.Animation, StringComparer.Ordinal) || !DrawAnimations.Text.Contains(p.TextAnimation, StringComparer.Ordinal) || p.TextSpeed is < 1 or > 12 || p.KindIndex is < 0 or > 7 || p.TeamCount is < 2 or > 10 || p.TeamNames == null || p.TeamNames.Length > 10 || p.TeamNames.Any(x => x == null || x.Length > 32 || x.Contains('\r') || x.Contains('\n')) || p.EntriesByKind == null || p.EntriesByKind.Count > 8 || p.EntriesByKind.Any(x => !int.TryParse(x.Key, out var i) || i is < 2 or > 7 || x.Value is null || x.Value.Length > 30000) ||
             p.Keys == null || p.Keys.Length != DefaultKeys().Length || p.Keys.Distinct().Count() != p.Keys.Length ||
             p.Keys.Any(k => !Enum.IsDefined(k) || k == Key.None))
             throw new InvalidDataException("Проверьте формат настроек пульта.");

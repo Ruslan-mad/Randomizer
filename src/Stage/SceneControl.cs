@@ -77,9 +77,14 @@ public sealed partial class SceneControl : FrameworkElement
     private void UpdateEditorPreview() => Controller.SetEditorPreview(this,
         IsLoaded && IsVisible && _editorWindow?.WindowState != WindowState.Minimized ? Editing : null);
 
-    private void FrameChanged(object? s, PropertyChangedEventArgs e) => Refresh();
+    private void FrameChanged(object? s, PropertyChangedEventArgs e)
+    {
+        if (AffectsScene(e.PropertyName)) Refresh();
+    }
     private void NumbersChanged(object? s, NotifyCollectionChangedEventArgs e) => InvalidateVisual();
     private void Changed(object? s, EventArgs e) => Refresh();
+
+    internal static bool AffectsScene(string? propertyName) => propertyName != nameof(SceneFrame.Progress);
 
     private const double SettleSeconds = .22;
     private static double WinnerDuration(SceneFrame f) => f.SessionSummary ? 0 : f.Celebration ? 3 : f.Settling && f.Kind != "Photos" ? SettleSeconds : 0;
@@ -105,16 +110,37 @@ public sealed partial class SceneControl : FrameworkElement
     {
         var f = Controller.Frame;
         var stamp = ((RenderingEventArgs)args).RenderingTime.Ticks;
+        long interval = f.Count * f.Digits > 150 || RenderCapability.Tier == 0
+            ? TimeSpan.FromSeconds(.032).Ticks
+            : TimeSpan.TicksPerSecond / 60;
         if (stamp != f.LastTick)
         {
-            var seconds = f.Clock.Elapsed.TotalSeconds;
-            // При плотной сетке уменьшаем частоту анимации, сохраняя все результаты.
-            if (seconds - f.Seconds < (f.Count * f.Digits > 150 || RenderCapability.Tier == 0 ? .032 : .014)) return;
+            long nextTick = f.NextTick;
+            if (!TickDue(ref nextTick, stamp, interval))
+            {
+                f.NextTick = nextTick;
+                return;
+            }
+            f.NextTick = nextTick;
             f.LastTick = stamp;
-            f.Seconds = seconds;
+            f.Seconds = f.Clock.Elapsed.TotalSeconds;
         }
         if (f.Phase == ScenePhase.Winner && f.Seconds >= WinnerDuration(f)) Animate(false);
         InvalidateVisual();
+    }
+
+    internal static bool TickDue(ref long nextTick, long stamp, long intervalTicks)
+    {
+        if (intervalTicks <= 0) throw new ArgumentOutOfRangeException(nameof(intervalTicks));
+        if (nextTick < 0)
+        {
+            nextTick = stamp + intervalTicks;
+            return true;
+        }
+        if (stamp < nextTick) return false;
+        long periods = (stamp - nextTick) / intervalTicks + 1;
+        nextTick += periods * intervalTicks;
+        return true;
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -135,7 +161,7 @@ public sealed partial class SceneControl : FrameworkElement
         var count = sample ? 1 : phase == ScenePhase.Winner ? (mode ? f.Results.Count : f.Numbers.Count) : f.Count;
         var celebration = !sample && !f.SessionSummary && f.Celebration && phase == ScenePhase.Winner && f.Seconds < 3 && scene == StageScene.Draw && count > 0;
         StageArt.Background(dc, Controller, design.Style);
-        if (!mode && count > 5 && scene == StageScene.Draw && phase != ScenePhase.Countdown)
+        if ((!mode || f.SessionSummary) && count > 5 && scene == StageScene.Draw && phase != ScenePhase.Countdown)
         {
             dc.PushOpacity(.67);
             dc.DrawRectangle(StageArt.Ink(theme switch
@@ -244,7 +270,9 @@ public sealed partial class SceneControl : FrameworkElement
             digits = labels.Max(s => s.Length);
         }
         var bounds = l.Bounds;
-        if (count > 1)
+        if (!sample && f.SessionSummary && count > 1)
+            bounds = SummaryLayout.DisplayArea(l);
+        else if (count > 1)
         {
             var defaultSize = l.X == 960 && l.Y is 554 or 678 or 603 && l.Width is 1335 or 1440 or 1510 or 1660;
             if (defaultSize)
@@ -262,9 +290,21 @@ public sealed partial class SceneControl : FrameworkElement
         pitch = Math.Min(pitch, cw / digits);
         var w = Math.Min(h * ratio * .97, pitch * .98);
         var time = f.Seconds;
-        double beat = time * (reels ? 3.2 : flip ? 3.6 : stepping ? 2.7 : 6);
+        double beat = time * (reels ? 3.2 : flip ? 3.6 : 6);
         long step = (long)Math.Floor(beat);
         double fraction = beat - step;
+        double scan = 0, pulse = 0, drift = 0;
+        if (stepping)
+        {
+            // Reflect the cursor at the ends instead of jumping from the last digit to the first.
+            double span = Math.Max(1, digits - 1);
+            double distance = time * 2.7 % (2 * span);
+            double lane = span - Math.Abs(span - distance);
+            double part = lane - Math.Floor(lane);
+            scan = Math.Floor(lane) + part * part * (3 - 2 * part);
+            pulse = .5 + .5 * Math.Sin(time * Math.Tau * 1.15);
+            drift = Math.Sin(time * Math.Tau * .9);
+        }
         var current = running ? f.AnimationRow(step, count) : null;
         var next = reels || flip ? f.AnimationRow(step + 1, count) : null;
         var previous = reels ? f.AnimationRow(step - 1, count) : null;
@@ -308,6 +348,15 @@ public sealed partial class SceneControl : FrameworkElement
                 slots = str.Length;
             }
             if (count == 1) cx += (cw - slots * pitch) * l.Align / 2;
+            double cursor = stepping ? Math.Clamp(scan - (digits - slots) * .5, 0, slots - 1) : 0;
+            if (stepping)
+            {
+                double x = cx + (cursor + .5 - slots / 2d) * pitch + drift * w * .045;
+                double width = w * (.43 + .19 * pulse);
+                double thickness = h * (.022 + .009 * pulse);
+                dc.DrawRoundedRectangle(StageArt.Ink(l.Color), null,
+                    new Rect(x - width / 2, cy + h * .48, width, thickness), thickness / 2, thickness / 2);
+            }
             for (int j = 0; j < slots; j++)
             {
                 var x = cx + (j + .5 - slots / 2d) * pitch;
@@ -315,12 +364,10 @@ public sealed partial class SceneControl : FrameworkElement
                     Flip(dc, l, theme, x, cy, pitch * .94, h, str![j] - '0', fraction);
                 else if (stepping)
                 {
-                    bool highlighted = j == (int)(step % slots);
-                    dc.PushOpacity(highlighted ? 1 : .62);
-                    StageArt.Digit(dc, str![j] - '0', l, x, cy, w, h);
+                    double light = Math.Max(0, 1 - Math.Abs(j - cursor));
+                    dc.PushOpacity(.62 + light * (.24 + .14 * pulse));
+                    StageArt.Digit(dc, str![j] - '0', l, x, cy - light * h * (.012 + .025 * pulse), w, h);
                     dc.Pop();
-                    if (highlighted)
-                        dc.DrawRoundedRectangle(StageArt.Ink(l.Color), null, new Rect(x - w * .27, cy + h * .48, w * .54, h * .025), 2, 2);
                 }
                 else if (str != null)
                 {

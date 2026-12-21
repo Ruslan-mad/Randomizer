@@ -1,5 +1,8 @@
 using System.IO;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using Randomizer.Stage;
 
 namespace Smoke;
@@ -19,6 +22,43 @@ internal static partial class Program
         Press("Заголовок");
         Check(c.Design(StageScene.Intro) == intro, "Выбор заголовка заставки сохраняет подзаголовок.");
         Capture("12-intro-editor");
+        var fillMode = Descendants<ComboBox>(editor).Single(box => box.Items.Contains("Золото"));
+        fillMode.SelectedIndex = 1;
+        var beforeColor = c.Design(StageScene.Intro);
+        var titleId = beforeColor.Layers.Single(l => l.Name == "Заголовок").Id;
+        string TitleColor() => c.GetLayers(StageScene.Intro).Single(l => l.Id == titleId).Color;
+        var colorButton = Descendants<Button>(editor).First(b => Equals(b.ToolTip, "Выбрать цвет"));
+        Click(colorButton);
+        Click(Descendants<Button>(editor).Single(b => Equals(b.ToolTip, "Бирюзовый")));
+        Check(TitleColor() == "#31CFE7", "Образец палитры меняет цвет заголовка.");
+        var hex = Descendants<TextBox>(editor).Single(t => Equals(t.ToolTip, "Цвет в формате #RRGGBB"));
+        hex.Text = "#116688";
+        hex.Text = "#41BFCE";
+        Check(TitleColor() == "#41BFCE", "Редактор применил точный цвет.");
+        Capture("12a-color-palette");
+        Click(Descendants<Button>(editor).Single(b => Equals(b.Content, "Готово")));
+        Check(TitleColor() == "#41BFCE" && !Descendants<TextBox>(editor).Any(t => Equals(t.ToolTip, "Цвет в формате #RRGGBB")),
+            "Закрытие палитры сохраняет выбранный цвет.");
+        Icon("Отменить • Ctrl+Z");
+        Check(TitleColor() == "#31CFE7", "Одна отмена возвращает цвет до редактирования HEX.");
+        Icon("Отменить • Ctrl+Z");
+        Check(c.Design(StageScene.Intro) == beforeColor, "Выбор образца отменяется одним действием.");
+        Click(Descendants<Button>(editor).First(b => Equals(b.ToolTip, "Выбрать цвет")));
+        var field = Descendants<Grid>(editor).Single(g => Equals(g.ToolTip, "Насыщенность и яркость"));
+        // Mirror the off-screen field to simulate pointer travel without moving the system cursor.
+        field.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+        var startColor = TitleColor();
+        field.RenderTransform = new ScaleTransform(-1, -1);
+        field.UpdateLayout();
+        field.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 1) { RoutedEvent = Mouse.MouseMoveEvent });
+        field.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 2, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+        field.RenderTransform = Transform.Identity;
+        Check(TitleColor() != startColor && startColor != beforeColor.Layers.Single(l => l.Id == titleId).Color,
+            "Нажатие и перетаскивание маркера меняют цвет в реальном времени.");
+        Icon("Отменить • Ctrl+Z");
+        Check(c.Design(StageScene.Intro) == beforeColor, "Одно перетаскивание цвета отменяется одним действием.");
+        Icon("Отменить • Ctrl+Z");
+        Check(c.Design(StageScene.Intro) == intro, "Исходная заливка восстановлена.");
         Check(!Frame.ShowIntro, "Выбор заставки в редакторе не меняет эфир.");
         Press("Розыгрыш");
         Press("Заголовок");

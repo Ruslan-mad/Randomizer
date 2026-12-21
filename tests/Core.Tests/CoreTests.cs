@@ -35,7 +35,7 @@ public sealed class CoreTests : IDisposable
     [Fact]
     public void TextAnimationListIsExactAndOldTextAnimationsRemainValid()
     {
-        Assert.Equal(new[] { "Лента имён", "Наплыв", "Печатная машинка", "Волна" }, DrawAnimations.Text);
+        Assert.Equal(new[] { "Магнит", "Буквопад", "Шифр", "Неоновый сбой", "Лента имён", "Наплыв", "Печатная машинка", "Волна" }, DrawAnimations.Text);
         Assert.Equal(new[] { "Перебор", "Барабаны", "По разрядам", "Перекидное табло" }, DrawAnimations.Numeric);
         using var store = _data.Open();
         var engine = new DrawEngine(store);

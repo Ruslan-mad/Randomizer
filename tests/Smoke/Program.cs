@@ -62,8 +62,11 @@ internal static partial class Program
             Check(Frame.Numbers.SequenceEqual(expected) && Frame.Phase == ScenePhase.Winner,
                 "Перезапуск пульта на копии Data восстановил тот же результат.");
             Check(Field<ComboBox>("AnimationBox").SelectedItem as string == "Волна", "После перезапуска восстановлен эффект текста.");
+            Check(Field<Slider>("TextSpeedSlider").Value == 9 && Field<DockPanel>("TextSpeedOptions").IsVisible,
+                "Скорость текста восстановлена после перезапуска и видна в текстовом режиме.");
             Field<ComboBox>("KindBox").SelectedIndex = 1;
-            Check(Field<ComboBox>("AnimationBox").SelectedItem as string == "Перебор", "Числовой эффект сохранён отдельно от текстового.");
+            Check(Field<ComboBox>("AnimationBox").SelectedItem as string == "Перебор" && !Field<DockPanel>("TextSpeedOptions").IsVisible,
+                "Числовой эффект сохранён отдельно от текстового; ползунок скрыт для чисел.");
             Field<ComboBox>("KindBox").SelectedIndex = 2;
             Check(Field<ComboBox>("AnimationBox").SelectedItem as string == "Волна", "Текстовый эффект восстановлен после обратного переключения.");
             Check(Field<NumberField>("CountBox").Value == 3, "Настройки тиража сохранены.");

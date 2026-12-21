@@ -17,17 +17,23 @@ public sealed partial class SceneControl
     }
 
     private static void DrawTextSelection(DrawingContext dc, StageLayer layer, Brush ink,
-        IReadOnlyList<SceneItem> candidates, string effect, double seconds)
+        IReadOnlyList<SceneItem> candidates, string effect, double seconds, int speed)
     {
         var area = layer.Bounds;
         area.Inflate(-area.Width * .035, -area.Height * .025);
         dc.PushClip(new RectangleGeometry(area));
-        double tick = seconds / (effect == "Печатная машинка" ? 1.65 : 1.2);
+        double tick = seconds * speed;
         int index = (int)(Math.Floor(tick) % candidates.Count);
         double phase = tick - Math.Floor(tick);
         string label = candidates[index].Label;
         switch (effect)
         {
+            case "Магнит":
+            case "Буквопад":
+            case "Шифр":
+            case "Неоновый сбой":
+                DrawLetterEffect(dc, label, area, layer, ink, effect, phase);
+                break;
             case "Наплыв":
                 // Fade the current candidate in, hold it, then dissolve into the next.
                 double fade = candidates.Count == 1 ? 0 : Smooth((phase - .68) / .32);
@@ -48,7 +54,7 @@ public sealed partial class SceneControl
                 DrawTypedName(dc, label, area, layer, ink, phase);
                 break;
             case "Волна":
-                double angle = seconds * Math.Tau / 1.2;
+                double angle = tick * Math.Tau;
 
                 var baseColor = StageArt.Ink(layer.Color).Color;
                 bool dark = baseColor.R + baseColor.G + baseColor.B < 360;
@@ -74,8 +80,8 @@ public sealed partial class SceneControl
                 dc.Pop();
                 break;
             default:
-                // The belt rests on each name, then advances by exactly one row.
-                double travel = candidates.Count == 1 ? 0 : Smooth((phase - .65) / .35);
+                // Advance at a constant rate. A long hold followed by a short hop looks jerky at high speeds.
+                double travel = candidates.Count == 1 ? 0 : phase;
                 for (int n = -1; n <= 2; n++)
                 {
                     if (candidates.Count == 1 && n != 0) continue;

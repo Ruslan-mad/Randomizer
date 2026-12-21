@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Randomizer.Stage;
@@ -45,11 +46,19 @@ internal static partial class Program
             controller.Pause(style, false);
             int loops = 0;
             player.MediaEnded += (_, _) => loops++;
-            Until(() => loops > 0 && player.Position.TotalSeconds is > .05 and < 1, "Цикл перезапустил видеопоток.");
+            Check(((SceneControl)tv.Content).Controller.Player(style) == player && ((SceneControl)preview.Content).Controller.Player(style) == player,
+                "ТВ и предпросмотр показывают общий видеопоток.");
+            for (int pass = 1; pass <= 3; pass++)
+            {
+                Until(() => loops >= pass && player.Position.TotalSeconds is > .05 and < 1, $"Цикл {pass}: видео воспроизводится с начала.");
+            }
             Measure("Видеофон");
             var introPath = Wait(controller.ImportAsync(videoPath));
             if (!Wait(controller.PrepareVideo(StageScene.Intro, introPath))) throw new InvalidOperationException(controller.Error);
+            int preparedAt = loops;
+            Until(() => loops > preparedAt, "Активный фон повторился между подготовкой и назначением второго видео.");
             var introStyle = style with { File = introPath, Volume = 1 };
+            Check(controller.Player(introStyle) != null, "Повтор активного видео сохраняет подготовленный второй плеер.");
             controller.Apply(StageScene.Intro, controller.Design(StageScene.Intro) with { Style = introStyle });
             var introPlayer = controller.Player(introStyle)!;
             void Held(MediaPlayer video, string message)
@@ -57,7 +66,7 @@ internal static partial class Program
                 Pump(90);
                 var position = video.Position;
                 Pump(190);
-                Check((video.Position - position).Duration() < TimeSpan.FromMilliseconds(55), message);
+                Check((video.Position - position).Duration() < TimeSpan.FromMilliseconds(55), $"{message} {position.TotalSeconds:F3} → {video.Position.TotalSeconds:F3} с.");
             }
             void Moving(MediaPlayer video, string message)
             {
@@ -123,6 +132,33 @@ internal static partial class Program
             frame.Blackout = true;
             frame.Blackout = false;
             Held(player, "Конец видео без цикла сохраняется после чёрного экрана.");
+            var properties = new AppearanceEditorControl(controller);
+            var propertiesHost = Host(properties, 1000, 700);
+            try
+            {
+                Click(Descendants<Button>(properties).Single(b => b.Content is string title && title.Trim().EndsWith("Фон", StringComparison.Ordinal)));
+                var loop = Descendants<CheckBox>(properties).Single(b => Equals(b.Content, "Зациклить"));
+                Click(loop);
+                Until(() => !controller.Paused(style) && player.Position.TotalSeconds is > .06 and < .75,
+                    "Включение цикла в редакторе после окончания запускает видео с начала.");
+                controller.Pause(style, true);
+                Click(loop);
+                Click(loop);
+                Held(player, "Переключение цикла сохраняет ручную паузу.");
+                controller.Pause(style, false);
+                Click(loop);
+                controller.Seek(style, player.NaturalDuration.TimeSpan - TimeSpan.FromMilliseconds(300));
+                Until(() => controller.Paused(style), "Выключение цикла останавливает следующий проход в конце.");
+                var slider = Descendants<Slider>(properties).Single(s => Math.Abs(s.Maximum - player.NaturalDuration.TimeSpan.TotalSeconds) < .001);
+                slider.Value = .8;
+                Check(controller.EditorPosition(style, player) == TimeSpan.FromSeconds(.8), "Ползунок передал выбранную позицию.");
+                Pump(420);
+                Check(controller.Paused(style) &&
+                    Math.Abs(slider.Value - .8) < .06, $"Перемотка на паузе сохраняет выбранную позицию ползунка ({player.Position.TotalSeconds:F3} / {slider.Value:F3} с).");
+                var resume = Descendants<Button>(properties).Single(b => Equals(b.Content, "Пуск"));
+                CheckResumeAfterSeek(resume, player, TimeSpan.FromSeconds(slider.Value));
+            }
+            finally { propertiesHost.Close(); }
             string broken = Path.Combine(folder, "broken.mp4");
             File.WriteAllText(broken, "not a media stream");
             Check(!Wait(controller.PrepareVideo(scene, "broken.mp4")) && controller.Error != null &&
@@ -136,6 +172,41 @@ internal static partial class Program
         }
     }
 
+    private static void CheckResumeAfterSeek(Button resume, MediaPlayer player, TimeSpan target)
+    {
+        var clock = Stopwatch.StartNew();
+        // Sample before pumping the dispatcher. Click() also pumps it and can miss the seek.
+        resume.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, resume));
+        var first = player.Position;
+        var last = first;
+        var min = first;
+        var tolerance = TimeSpan.FromMilliseconds(60);
+        bool inRange = first >= target - tolerance && first <= target + clock.Elapsed + tolerance;
+        int advances = 0;
+        var startup = TimeSpan.Zero;
+        // The decoder may hold the requested position while preparing its first frame.
+        while (inRange && clock.Elapsed < TimeSpan.FromSeconds(4) &&
+               (advances < 2 || last - target < TimeSpan.FromMilliseconds(180)))
+        {
+            Pump(20);
+            var position = player.Position;
+            if (position < min) min = position;
+            inRange = position >= target - tolerance && position <= target + clock.Elapsed + tolerance &&
+                position >= last - tolerance;
+            if (position - last > TimeSpan.FromMilliseconds(3))
+            {
+                if (advances == 0) startup = clock.Elapsed;
+                advances++;
+            }
+            last = position;
+        }
+        Check(inRange && advances >= 2 && last - target >= TimeSpan.FromMilliseconds(180),
+            $"Пуск продолжает с позиции ползунка: цель {target.TotalMilliseconds:F0} мс, " +
+            $"сразу после команды {first.TotalMilliseconds:F0} мс, минимум {min.TotalMilliseconds:F0} мс, " +
+            $"первое движение через {startup.TotalMilliseconds:F0} мс, " +
+            $"последняя позиция {last.TotalMilliseconds:F0} мс через {clock.ElapsedMilliseconds} мс.");
+    }
+
     private static T Wait<T>(Task<T> task)
     {
         var clock = Stopwatch.StartNew();
@@ -144,7 +215,7 @@ internal static partial class Program
         return task.GetAwaiter().GetResult();
     }
 
-    private static Window Host(SceneControl scene, int width, int height)
+    private static Window Host(FrameworkElement scene, int width, int height)
     {
         var host = new Window
         {

@@ -157,6 +157,11 @@ public partial class MainWindow : Window
         EntriesInput.TextChanged += (_, _) => { if (!loading) { UpdateControls(); ScheduleSave(); } };
         ParticipantInput.TextChanged += (_, _) => { if (!loading) { UpdateControls(); ScheduleSave(); } };
         TeamCountBox.Changed += TeamCountChanged;
+        TextSpeedSlider.ValueChanged += (_, _) =>
+        {
+            TextSpeedValue.Text = $"{(int)Math.Round(TextSpeedSlider.Value)}/с";
+            OptionsChanged();
+        };
         sound.Changed += SyncSound;
         SoundBox.Click += (_, _) => sound.Enabled = SoundBox.IsChecked == true;
         VolumeSlider.ValueChanged += (_, _) => { if (!syncingSound) sound.Volume = (int)VolumeSlider.Value; };
@@ -206,7 +211,7 @@ public partial class MainWindow : Window
         HistoryPage.Visibility = VisibleIf(tab == HistoryTab);
         SettingsPage.Visibility = VisibleIf(tab == SettingsButton);
         if (tab == EditorTab) EditorPage.Content ??= new AppearanceEditorControl(appearance);
-        if (tab == HistoryTab) LoadHistory();
+        if (tab == HistoryTab) { CloseDetails(); LoadHistory(); }
         if (tab == SettingsButton)
         {
             foreach (var button in new[] { GeneralTab, KeysTab, DataTab, SoundTab, UpdatesTab })

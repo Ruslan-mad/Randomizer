@@ -126,6 +126,11 @@
         <Border Style="{StaticResource OptionsDivider}"/>
         <TextBlock Text="Анимация" FontWeight="SemiBold" FontSize="21" Margin="0,0,0,9"/>
         <ComboBox x:Name="AnimationBox" Height="40"/>
+        <DockPanel x:Name="TextSpeedOptions" Margin="0,7,0,0" Visibility="Collapsed" ToolTip="Сколько вариантов показывать в секунду во время прокрутки">
+         <TextBlock x:Name="TextSpeedValue" DockPanel.Dock="Right" Width="42" TextAlignment="Right" VerticalAlignment="Center" Text="5/с"/>
+         <TextBlock Text="Скорость текста" VerticalAlignment="Center" Margin="0,0,8,0"/>
+         <Slider x:Name="TextSpeedSlider" Minimum="1" Maximum="12" Value="5" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center" Margin="4,0,0,0"/>
+        </DockPanel>
         <DockPanel Margin="0,13,0,0"><ComboBox x:Name="ModeBox" DockPanel.Dock="Right" Width="171"/><TextBlock Text="Остановка"/></DockPanel>
         <DockPanel x:Name="TimeOptions" Margin="0,10,0,0">
          <local:NumberField x:Name="DurationBox" DockPanel.Dock="Right" Width="118" Suffix="с" Minimum="1" Maximum="86400"/>
@@ -222,92 +227,96 @@
    </Grid>
    <ContentControl Grid.Row="2" x:Name="EditorPage" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
    <Grid x:Name="HistoryPage" Grid.Row="2" Visibility="Collapsed" Margin="25,16,25,11">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <DockPanel>
-     <Button x:Name="ClearButton" DockPanel.Dock="Right" Style="{StaticResource Bare}" Click="ClearPast">
-      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE74D;" Margin="0,0,10,0"/><TextBlock Text="Очистить историю"/></StackPanel>
-     </Button>
-     <Button x:Name="SessionButton" DockPanel.Dock="Right" Content="Новая сессия" Margin="0,0,20,0" Click="NewSession"/>
-     <TextBlock Text="История" Style="{StaticResource Heading}" FontSize="28"/>
-    </DockPanel>
-        <StackPanel Grid.Row="1">
-     <Border Background="{StaticResource PanelBrush}" CornerRadius="5" Margin="0,12,0,0" Padding="14,9">
-      <DockPanel>
-       <Button x:Name="ShowSummary" Content="Показать итоги" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="18,0,0,0" Click="StartSummary"/>
-       <ComboBox x:Name="SummaryKindBox" DockPanel.Dock="Right" Width="180" Margin="0,0,12,0" VerticalAlignment="Center" ToolTip="Выберите вид итогов" SelectionChanged="SummaryKindChanged"/>
-       <StackPanel x:Name="HistorySummaryPager" Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-        <Button x:Name="SummaryPrev" Content="‹" ToolTip="Предыдущая страница" Click="PageSummary"/>
-        <TextBlock x:Name="SummaryPage" Margin="10,0"/>
-        <Button x:Name="SummaryNext" Content="›" ToolTip="Следующая страница" Click="PageSummary"/>
-       </StackPanel>
-       <StackPanel Margin="0,0,12,0">
-        <TextBlock x:Name="SummaryCount" FontWeight="SemiBold"/>
-        <ScrollViewer MaxHeight="64" VerticalScrollBarVisibility="Auto" Focusable="False">
-         <TextBlock x:Name="SummaryNumbers" TextWrapping="Wrap" FontSize="17" Foreground="{StaticResource MutedBrush}"/>
-        </ScrollViewer>
-       </StackPanel>
-      </DockPanel>
-     </Border>
-    <DockPanel Margin="0,12">
-     <ComboBox x:Name="Period" Width="220"/>
-     <TextBox x:Name="DateFilter" ToolTip="Дата в формате ДД.ММ.ГГГГ" Width="160" Margin="12,0,0,0"/>
-     <Border Width="1" Background="{StaticResource LineBrush}" Margin="22,6"/>
-     <Grid DockPanel.Dock="Right" Width="325">
-      <TextBox x:Name="Search" Padding="45,6,10,6" ToolTip="Номер, имя, билет, команда или получатель приза"/>
-      <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Margin="13,0,0,0" IsHitTestVisible="False"/>
-      <TextBlock x:Name="Placeholder" Text="Найти результат" Foreground="{StaticResource MutedBrush}" Margin="47,0,0,0" IsHitTestVisible="False"/>
-     </Grid>
-     <TextBlock x:Name="Total" Foreground="{StaticResource MutedBrush}"/>
-    </DockPanel>
-    </StackPanel>
-    <Border Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6">
+    <Grid x:Name="HistoryOverview">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
      <DockPanel>
-      <Border DockPanel.Dock="Top" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Background="#202326">
-       <Grid Margin="20,12,30,12" TextElement.FontWeight="SemiBold" TextElement.FontSize="17">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="80"/><ColumnDefinition Width="182"/><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="148"/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
-        <TextBlock Text="Тираж"/><TextBlock Grid.Column="1" Text="Дата и время"/><TextBlock Grid.Column="2" Text="Результат"/><TextBlock Grid.Column="3" Text="Вид розыгрыша"/><TextBlock Grid.Column="4" Text="Анимация"/><TextBlock Grid.Column="5" Text="Длительность"/>
-       </Grid>
-      </Border>
+      <Button x:Name="ClearButton" DockPanel.Dock="Right" Style="{StaticResource Bare}" Content="Очистить историю" Click="ClearPast"/>
+      <Button x:Name="SessionButton" DockPanel.Dock="Right" Content="Новая сессия" Margin="0,0,14,0" Click="NewSession"/>
+      <TextBlock Text="История" Style="{StaticResource Heading}" FontSize="28"/>
+     </DockPanel>
+     <DockPanel Grid.Row="1" Margin="0,14,0,14">
+      <ComboBox x:Name="Period" Width="190"/>
+      <TextBox x:Name="DateFilter" ToolTip="Дата в формате ДД.ММ.ГГГГ" Width="150" Margin="10,0,0,0"/>
+      <TextBlock x:Name="Total" DockPanel.Dock="Right" Margin="16,0,2,0" Foreground="{StaticResource MutedBrush}"/>
+      <StackPanel x:Name="HistorySummaryPager" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed">
+       <Button x:Name="HistorySummaryPrev" Content="‹" ToolTip="Предыдущая страница итогов на экране" Padding="10,3" Click="PageSummary"/>
+       <TextBlock x:Name="HistorySummaryPage" Margin="10,0" VerticalAlignment="Center"/>
+       <Button x:Name="HistorySummaryNext" Content="›" ToolTip="Следующая страница итогов на экране" Padding="10,3" Click="PageSummary"/>
+      </StackPanel>
+      <Grid Width="300" HorizontalAlignment="Left" Margin="12,0,0,0">
+       <TextBox x:Name="Search" Padding="39,5,8,5" ToolTip="Номер, имя, билет, команда или получатель приза"/>
+       <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Margin="11,0,0,0" IsHitTestVisible="False"/>
+       <TextBlock x:Name="Placeholder" Text="Найти результат" Foreground="{StaticResource MutedBrush}" Margin="40,0,0,0" IsHitTestVisible="False"/>
+      </Grid>
+     </DockPanel>
+     <Border Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6">
       <Grid>
-       <ListBox x:Name="HistoryList" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Ink}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Visible" VirtualizingPanel.VirtualizationMode="Recycling" SelectionChanged="SelectRecord">
+       <ListBox x:Name="HistoryList" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Ink}"
+                ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling">
         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
-         <Setter Property="Foreground" Value="{StaticResource Ink}"/><Setter Property="Template"><Setter.Value>
-          <ControlTemplate TargetType="ListBoxItem">
-           <Border x:Name="Row" Background="Transparent" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1"><ContentPresenter/></Border>
-           <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#2C3335"/></Trigger>
-            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#17382E"/><Setter Property="Foreground" Value="{StaticResource AccentBrush}"/></Trigger>
-           </ControlTemplate.Triggers>
-          </ControlTemplate>
-         </Setter.Value></Setter>
+         <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Focusable" Value="False"/>
+         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+          <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Background="{StaticResource PanelBrush}"><ContentPresenter/></Border>
+         </ControlTemplate></Setter.Value></Setter>
         </Style></ListBox.ItemContainerStyle>
         <ListBox.ItemTemplate><DataTemplate>
-         <Grid Margin="20,10" MinHeight="42" TextElement.FontSize="18">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="80"/><ColumnDefinition Width="182"/><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="148"/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
-          <TextBlock Text="{Binding Number}" ToolTip="{Binding Session}"/>
-          <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="{Binding Time}"/><TextBlock Text="{Binding Date}" Foreground="{StaticResource MutedBrush}" FontSize="14"/></StackPanel>
-          <TextBlock Grid.Column="2" Text="{Binding Numbers}" FontWeight="SemiBold" FontSize="20" MaxHeight="55" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" Margin="0,0,12,0"/>
-          <TextBlock Grid.Column="3" Text="{Binding Range}" TextWrapping="Wrap" Margin="0,0,10,0"/>
-          <TextBlock Grid.Column="4" Text="{Binding Animation}" TextWrapping="Wrap"/>
-          <TextBlock Grid.Column="5" Text="{Binding Duration}"/>
-          <StackPanel Grid.Column="6" Orientation="Horizontal">
-           <Button Style="{StaticResource GlyphButton}" Content="&#xE890;" Click="InspectRecord" ToolTip="Сведения о тираже"/>
-           <Button Style="{StaticResource GlyphButton}" Content="&#xE768;" Click="RepeatRecord" IsEnabled="{Binding CanReplay}" ToolTip="Повторить показ"/>
+         <Grid Margin="17,12" MinHeight="52">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <StackPanel VerticalAlignment="Center">
+           <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="20"/>
+           <TextBlock Text="{Binding Session}" FontSize="14">
+            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+             <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+             <Style.Triggers><DataTrigger Binding="{Binding Active}" Value="True"><Setter Property="Foreground" Value="{StaticResource AccentBrush}"/></DataTrigger></Style.Triggers>
+            </Style></TextBlock.Style>
+           </TextBlock>
+           <TextBlock Text="{Binding Time}" Foreground="{StaticResource MutedBrush}" FontSize="13" ToolTip="Дата и время первого тиража сессии"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,18,0">
+           <TextBlock Text="{Binding Results}" FontSize="18" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="70"/>
+           <TextBlock Text="{Binding Count}" Margin="0,3,0,0" FontSize="14" Foreground="{StaticResource MutedBrush}"/>
+          </StackPanel>
+          <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal">
+           <Button Content="Подробнее" Padding="9,5" Style="{StaticResource Bare}" Click="InspectRecord"/>
+           <Button Content="{Binding SummaryAction}" Margin="7,0,0,0" Width="154" Padding="9,5" Visibility="{Binding ShowAction}" IsEnabled="{Binding CanShow}" Click="StartSummary">
+            <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+             <Style.Triggers><DataTrigger Binding="{Binding IsShowing}" Value="True">
+              <Setter Property="Background" Value="#17382E"/><Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+              <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+             </DataTrigger></Style.Triggers>
+            </Style></Button.Style>
+           </Button>
           </StackPanel>
          </Grid>
         </DataTemplate></ListBox.ItemTemplate>
        </ListBox>
-       <TextBlock x:Name="EmptyHistory" HorizontalAlignment="Center" Foreground="{StaticResource MutedBrush}"/>
+       <TextBlock x:Name="EmptyHistory" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}"/>
       </Grid>
+     </Border>
+    </Grid>
+    <Grid x:Name="DetailPanel" Visibility="Collapsed">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+     <DockPanel Margin="0,0,0,14">
+      <Button DockPanel.Dock="Left" Content="‹  К истории" Click="BackToHistory" Margin="0,0,20,0"/>
+      <TextBlock x:Name="DetailTime" DockPanel.Dock="Right" Foreground="{StaticResource MutedBrush}"/>
+      <TextBlock x:Name="DetailTitle" Style="{StaticResource Heading}" FontSize="24"/>
      </DockPanel>
-    </Border>
-    <Border Grid.Row="3" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,19,0,0" Padding="0,15,0,5">
-     <DockPanel>
-      <Button x:Name="RepeatSelection" Style="{StaticResource Action}" DockPanel.Dock="Right" Padding="24,12" Content="Показать ещё раз" Click="RepeatRecord"/>
-      <TextBlock DockPanel.Dock="Right" Text="Без нового розыгрыша" Foreground="{StaticResource MutedBrush}" FontSize="16" Margin="15,0,20,0"/>
-      <TextBlock x:Name="SelectedDraw" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
-     </DockPanel>
-    </Border>
+     <ListBox x:Name="HistoryDetails" Grid.Row="1" Background="{StaticResource PanelBrush}" Foreground="{StaticResource Ink}"
+              BorderBrush="{StaticResource LineBrush}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel">
+      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+        <Border Padding="15,12" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1"><ContentPresenter/></Border>
+       </ControlTemplate></Setter.Value></Setter></Style></ListBox.ItemContainerStyle>
+      <ListBox.ItemTemplate><DataTemplate>
+       <DockPanel>
+        <StackPanel DockPanel.Dock="Left" Width="176" VerticalAlignment="Top"><TextBlock Text="{Binding Title}" FontWeight="SemiBold"/><TextBlock Text="{Binding Time}" FontSize="13" Foreground="{StaticResource MutedBrush}"/></StackPanel>
+        <Button Content="Повторить тираж" DockPanel.Dock="Right" Margin="14,0,0,0" VerticalAlignment="Top" IsEnabled="{Binding CanReplay}" Click="RepeatRecord"/>
+        <TextBlock Text="{Binding Results}" TextWrapping="Wrap" FontSize="18"/>
+       </DockPanel>
+      </DataTemplate></ListBox.ItemTemplate>
+     </ListBox>
+    </Grid>
    </Grid>
    <Grid Grid.Row="2" x:Name="SettingsPage" Visibility="Collapsed">
     <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition/></Grid.ColumnDefinitions>

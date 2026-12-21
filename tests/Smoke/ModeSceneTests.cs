@@ -40,9 +40,10 @@ internal static partial class Program
         Check(ready.SequenceEqual(Pixels(Render(preview, 640, 360))), "Ready скрывает состав списка.");
         f.Phase = ScenePhase.Running;
         f.Candidates = [new("Мария Соколова"), new("Виктор Орлов"), new("Алиса Лебедева")];
-        f.Seconds = .55;
+        f.TextSpeed = 5;
+        f.Seconds = .25;
         var variants = new List<byte[]>();
-        foreach (var animation in new[] { "Лента имён", "Наплыв", "Печатная машинка", "Волна" })
+        foreach (var animation in Randomizer.Core.DrawAnimations.Text)
         {
             f.Animation = animation;
             var bytes = Pixels(Render(preview, 640, 360));
@@ -50,14 +51,59 @@ internal static partial class Program
             variants.Add(bytes);
             Save(Render(preview, 1920, 1080), $"text-effect-{variants.Count}");
         }
+        foreach (var animation in Randomizer.Core.DrawAnimations.Text)
+        {
+            f.Animation = animation;
+            f.TextSpeed = 5; f.Seconds = .45;
+            var sameA = Pixels(Render(preview, 640, 360));
+            Check(sameA.SequenceEqual(Pixels(Render(tv, 640, 360))), $"{animation}: предпросмотр и ТВ синхронизированы на 5/с.");
+            f.TextSpeed = 10; f.Seconds = .225;
+            var sameB = Pixels(Render(preview, 640, 360));
+            Check(sameA.SequenceEqual(sameB), $"{animation}: одинаковые tick дают одинаковую фазу при разном времени и скорости.");
+            Check(sameB.SequenceEqual(Pixels(Render(tv, 640, 360))), $"{animation}: предпросмотр и ТВ синхронизированы на 10/с.");
+            f.Seconds = .45;
+            Check(!sameA.SequenceEqual(Pixels(Render(preview, 640, 360))), $"{animation}: смена скорости меняет кадр прокрутки.");
+            f.TextSpeed = 1; f.Seconds = .25;
+            var slow = Pixels(Render(preview, 640, 360));
+            Check(slow.SequenceEqual(Pixels(Render(tv, 640, 360))), $"{animation}: скорость 1/с синхронна на предпросмотре и ТВ.");
+            f.TextSpeed = 12;
+            var fast = Pixels(Render(preview, 640, 360));
+            Check(fast.SequenceEqual(Pixels(Render(tv, 640, 360))) && !slow.SequenceEqual(fast),
+                $"{animation}: скорость 12/с синхронна и меняет кадр.");
+        }
+
+        f.Phase = ScenePhase.Running;
+        f.Candidates = [new("Екатерина-Смирнова 👩‍🔬 из команды Северного университета")];
+        f.TextSpeed = 1;
+        f.Seconds = 0;
+        foreach (var animation in Randomizer.Core.DrawAnimations.Text.Take(4))
+        {
+            f.Animation = animation;
+            f.TextSpeed = 5; f.Seconds = .25;
+            f.Candidates = [];
+            var noCandidate = Pixels(Render(tv, 640, 360));
+            f.Candidates = [new("Екатерина-Смирнова 👩‍🔬 из команды Северного университета")];
+            var firstCandidate = Pixels(Render(tv, 640, 360));
+            Check(!noCandidate.SequenceEqual(firstCandidate), $"{animation}: первый кадр сразу показывает сложное имя без пустого кадра.");
+            f.TextSpeed = 12;
+            var fastComplex = Pixels(Render(tv, 640, 360));
+            Check(!noCandidate.SequenceEqual(fastComplex), $"{animation}: сложное имя отображается на скорости 12/с без пустого кадра.");
+        }
+        f.Phase = ScenePhase.Winner;
+        f.Results = [new("Екатерина-Смирнова 👩‍🔬 из команды Северного университета")];
+        var finalName = Pixels(Render(tv, 640, 360));
+        f.Results = [new("Другое имя")];
+        Check(!finalName.SequenceEqual(Pixels(Render(tv, 640, 360))), "Финальное имя отображается в текстовом результате.");
 
         f.Animation = "Печатная машинка";
+        f.Phase = ScenePhase.Running;
+        f.TextSpeed = 5;
         f.Candidates = [new("👩‍🔬Анна")];
         f.Seconds = .01;
         var firstGlyph = Pixels(Render(tv, 640, 360));
-        f.Seconds = .1;
+        f.Seconds = .02;
         Check(firstGlyph.SequenceEqual(Pixels(Render(tv, 640, 360))), "Составной emoji проявляется целиком.");
-        f.Seconds = .55;
+        f.Seconds = .3;
         Check(!firstGlyph.SequenceEqual(Pixels(Render(tv, 640, 360))), "Однословный вариант проявляется постепенно.");
         var original = controller.Design(StageScene.Draw);
         var number = original.Layers.First(l => l.Kind == "Number");

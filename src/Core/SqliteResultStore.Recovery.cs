@@ -52,15 +52,26 @@ public sealed partial class SqliteResultStore
     {
         // Отказ копирования после COMMIT не отменяет основную запись.
         string temp = _path + $".{Guid.NewGuid():N}.tmp";
+        bool created = false;
         try
         {
-            using (var copy = Open(temp, SqliteOpenMode.ReadWriteCreate))
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite))
             {
-                _db.BackupDatabase(copy);
-                using var journal = copy.CreateCommand();
-                journal.CommandText = "PRAGMA journal_mode=DELETE";
-                journal.ExecuteNonQuery();
-                CheckDatabase(copy);
+                created = true;
+                using (var copy = Open(temp, SqliteOpenMode.ReadWrite))
+                {
+                    using var journal = copy.CreateCommand();
+                    // До публикации копию можно отбросить целиком. Основное соединение остаётся WAL/FULL.
+                    journal.CommandText = "PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF;";
+                    journal.ExecuteNonQuery();
+                    _db.BackupDatabase(copy);
+                    journal.CommandText = "PRAGMA journal_mode=DELETE";
+                    if (!string.Equals(journal.ExecuteScalar() as string, "delete", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Не удалось создать автономную резервную копию истории.");
+                    CheckDatabase(copy);
+                }
+                // SQLite закрыла снимок. Перед заменой прежней .bak записываем весь файл на диск.
+                file.Flush(flushToDisk: true);
             }
             File.Move(temp, _path + ".bak", true);
             BackupWarning = null;
@@ -71,7 +82,7 @@ public sealed partial class SqliteResultStore
         }
         finally
         {
-            RemoveTemporary(temp);
+            if (created) RemoveTemporary(temp);
         }
     }
 

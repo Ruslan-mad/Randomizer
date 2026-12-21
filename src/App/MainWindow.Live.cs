@@ -54,6 +54,7 @@ public partial class MainWindow
         changingKind = false;
         var kind = Kinds[KindBox.SelectedIndex];
         if (state == Live.Ready) Frame.Kind = kind.ToString();
+        TextSpeedOptions.Visibility = VisibleIf(IsTextKind(KindBox.SelectedIndex));
         if (state == Live.Ready && kind == DrawKind.Numbers) Frame.Digits = Math.Max(1, ToBox.Value.ToString().Length);
         loading = true;
         AnimationBox.ItemsSource = IsTextKind(KindBox.SelectedIndex) ? DrawAnimations.Text : DrawAnimations.Numeric;
@@ -365,7 +366,7 @@ public partial class MainWindow
 
     private void ShowAwayStatus()
     {
-        AwayStatus.Visibility = VisibleIf(DrawPage.Visibility != Visibility.Visible && !CanEdit);
+        AwayStatus.Visibility = VisibleIf(DrawPage.Visibility != Visibility.Visible && !CanEdit && !(HistoryPage.IsVisible && ShowingSummary));
         AwayText.Text = state == Live.Revealing && stageWindow == null
             ? "Тираж записан. Откройте пульт для показа результата." : PreviewState.Text;
     }
@@ -452,7 +453,7 @@ public partial class MainWindow
         KeyLabel.Text = KeyName(preferences.Keys[0]);
         ShowAwayStatus();
         RefreshUpdateActions();
-        if (HistoryPage.IsVisible) LoadHistory();
+        if (HistoryPage.IsVisible) RefreshHistoryActions();
         if (store.BackupWarning is { } warning) Report(warning);
     }
 
@@ -483,8 +484,8 @@ public partial class MainWindow
                     BeginReveal();
                     break;
                 case Live.Replay:
-                    engine.EndReplay();
-                    RestoreWinner();
+                    if (ShowingSummary) EndSummary();
+                    else { engine.EndReplay(); RestoreWinner(); }
                     break;
                 case Live.Ready:
                 case Live.Winner:
@@ -516,6 +517,7 @@ public partial class MainWindow
         Frame.Digits = options.Digits;
         Frame.GridLayout = LayoutBox.SelectedIndex == 1;
         Frame.Animation = options.Animation;
+        Frame.TextSpeed = (int)Math.Round(TextSpeedSlider.Value);
         if (options.Kind == DrawKind.Numbers) Frame.StartNumberAnimation(options.From, options.To);
         Frame.Progress = 0;
         Frame.Numbers.Clear();
@@ -689,6 +691,7 @@ public partial class MainWindow
             acceptAfter = Environment.TickCount64 + 250;
             sound.Win();
             RefreshRecent();
+            if (HistoryPage.IsVisible) LoadHistory();
             UpdateControls();
         });
     }
