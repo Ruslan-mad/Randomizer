@@ -24,10 +24,11 @@ internal static partial class Program
         f.Kind = "Teams";
         string[] names = ["Ирина", "Антон", "Олег", "Мария", "Нина", "Лев", "Михаил", "Вера"];
         string[] surnames = ["Ким", "Ткачук", "Гринько", "Шевченко", "Бондаренко", "Дорошенко", "Бойко", "Франко", "Петренко", "Руденко", "Коваленко", "Гнатюк", "Макаренко"];
+        string[] teamNames = ["Искра", "Орбита", "Маяк", "Комета"];
         foreach (int total in new[] { 32, 100 })
         {
             int groups = total == 32 ? 4 : 10;
-            f.Results = Enumerable.Range(0, total).Select(i => new SceneItem($"{names[i % names.Length]} {surnames[i / names.Length]}", Group: $"Команда {i % groups + 1}")).ToArray();
+            f.Results = Enumerable.Range(0, total).Select(i => new SceneItem($"{names[i % names.Length]} {surnames[i / names.Length]}", Group: total == 32 ? teamNames[i % groups] : $"Команда {i % groups + 1}")).ToArray();
             Save(Render(preview, 1920, 1080), $"mode-teams-{total}");
         }
         f.Kind = "Names";
@@ -81,6 +82,16 @@ internal static partial class Program
             f.Results = [new("Другой результат", Group: "Команда А")];
             Check(!winner.SequenceEqual(Pixels(Render(tv, 640, 360))), $"{kind}: замена результата меняет видимый текст.");
         }
+        var selectedStyle = controller.Design(StageScene.Draw);
+        var selectedNumber = selectedStyle.Layers.Single(l => l.Kind == "Number");
+        f.Kind = "Names";
+        f.Results = [new("Мария Соколова")];
+        var styled = Pixels(Render(preview, 640, 360));
+        controller.SetLayer(StageScene.Draw, selectedNumber with { Color = "#107A81", FontFamily = "Arial", Bold = !selectedNumber.Bold });
+        var recolored = Pixels(Render(tv, 640, 360));
+        Check(!styled.SequenceEqual(recolored) && recolored.SequenceEqual(Pixels(Render(preview, 640, 360))), "Правка стиля меняет текст на обоих экранах.");
+        controller.Apply(StageScene.Draw, selectedStyle);
+        Check(styled.SequenceEqual(Pixels(Render(tv, 640, 360))), "Возврат стиля точно восстанавливает кадр.");
         controller.Apply(StageScene.Draw, original);
         f.Kind = "Names";
         f.SessionSummary = true;

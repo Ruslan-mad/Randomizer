@@ -12,6 +12,17 @@ namespace Smoke;
 
 internal static partial class Program
 {
+    private static void CheckLegacyWeightedSettings(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "settings.json"), "{\"KindIndex\":7,\"Count\":4,\"From\":12,\"To\":88,\"Animation\":\"Барабаны\"}");
+        Open(folder);
+        Check(Field<ComboBox>("KindBox").SelectedIndex == 1 && Field<NumberField>("CountBox").Value == 4 &&
+            Field<NumberField>("FromBox").Value == 12 && Field<NumberField>("ToBox").Value == 88,
+            "Старая настройка взвешенного режима безопасно открывается как числа и сохраняет остальные параметры.");
+        window.Close(); Pump(100);
+    }
+
     private static void CheckModeConsole()
     {
         Click("DrawTab");
@@ -21,8 +32,7 @@ internal static partial class Program
         var kinds = new (int Index, string Input, int ResultCount)[]
         {
             (2, "Алиса\nБорис", 1), (4, "Билет-0007\nAB-009", 1),
-            (5, "Алиса\nБорис\nВера\nГлеб", 4), (6, "Книга\nСертификат", 1),
-            (7, "Редкий | 1\nЧастый | 4", 1)
+            (5, "Алиса\nБорис\nВера\nГлеб", 4), (6, "Книга\nСертификат", 1)
         };
         foreach (var item in kinds)
         {
@@ -43,11 +53,26 @@ internal static partial class Program
             Pump(260);
             if (item.Index == 4) Check(Frame.Results[0].Label is "Билет-0007" or "AB-009", "Билет сохранён как текст с префиксом и нулями.");
             if (item.Index == 5) Check(Frame.Results.Select(x => x.Group).Distinct().Count() == 2, "Команды содержат всех участников и группы.");
+            if (item.Index == 5)
+            {
+                var fields = Descendants<TextBox>(Field<StackPanel>("TeamNamesPanel")).ToArray();
+                fields[0].Text = "Синие"; fields[1].Text = "Красные";
+                Check(Frame.Results.All(x => x.Group is "Команда 1" or "Команда 2"), "Ввод названий не меняет уже показанное распределение.");
+                Click("RenameTeamsButton");
+                Check(Frame.Results.Select(x => x.Group).Distinct().Order().SequenceEqual(new[] { "Красные", "Синие" }),
+                    "Кнопка применяет названия к текущему победившему тиражу без новой жеребьёвки.");
+            }
             if (item.Index == 6) Check(Frame.Results[0].Group == "Алиса", "Приз привязан к получателю.");
         }
         Click("RehearsalBox");
         Check(Field<ComboBox>("KindBox").SelectedIndex == 1 && Field<NumberField>("CountBox").Value == 3,
             "После репетиции восстановлены боевой режим и число результатов.");
+        Field<ComboBox>("KindBox").SelectedIndex = 5;
+        var savedTeamFields = Descendants<TextBox>(Field<StackPanel>("TeamNamesPanel")).ToArray();
+        savedTeamFields[0].Text = "Оранжевые"; savedTeamFields[1].Text = "Фиолетовые";
+        Pump(350);
+        Field<ComboBox>("KindBox").SelectedIndex = 1;
+        Pump(350);
         Field<ComboBox>("KindBox").SelectedIndex = 2;
         Field<ComboBox>("AnimationBox").SelectedItem = "Волна";
         Field<ComboBox>("KindBox").SelectedIndex = 1;
@@ -229,6 +254,7 @@ internal static partial class Program
         Field<NumberField>("ToBox").Text = "67";
         Pump(280);
         Click("StartButton");
+        Check(Frame.AnimationRow(0, 4).All(label => label == "67"), "Пульт запустил анимационные номера внутри границ 67–67.");
         using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = Path.Combine(folder, "draws.sqlite3"), Pooling = false, Mode = SqliteOpenMode.ReadWrite

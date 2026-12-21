@@ -152,10 +152,31 @@ public sealed partial class SceneControl
         return ready;
     }
 
+    private readonly record struct TextDrawingKey(string Label, Rect Area, StageLayer Layer, double Desired, bool SingleLine);
+    private const int TextDrawingLimit = 128;
+    private static readonly Dictionary<TextDrawingKey, DrawingGroup> TextDrawings = [];
+    private static readonly Queue<TextDrawingKey> TextDrawingOrder = [];
+
     private static void ModeText(DrawingContext dc, string label, Rect area, StageLayer layer, Brush ink, double desired, bool preferSingleLine = true)
     {
-        var text = FitText(label, area, layer, ink, desired, preferSingleLine);
-        dc.DrawText(text, new(area.X, area.Y + (area.Height - text.Height) / 2));
+        var key = new TextDrawingKey(label, area, layer, desired, preferSingleLine);
+        if (!TextDrawings.TryGetValue(key, out var drawing))
+        {
+            var text = FitText(label, area, layer, ink, desired, preferSingleLine);
+            drawing = new DrawingGroup();
+            using (var ctx = drawing.Open())
+                ctx.DrawText(text, new Point(area.X, area.Y + (area.Height - text.Height) / 2));
+            drawing.Freeze();
+            if (TextDrawings.Count >= TextDrawingLimit) TextDrawings.Remove(TextDrawingOrder.Dequeue());
+            TextDrawings.Add(key, drawing);
+            TextDrawingOrder.Enqueue(key);
+        }
+        // Emit glyph runs directly to preserve the original subpixel positioning.
+        foreach (var child in drawing.Children)
+        {
+            if (child is GlyphRunDrawing glyph) dc.DrawGlyphRun(glyph.ForegroundBrush, glyph.GlyphRun);
+            else dc.DrawDrawing(child);
+        }
     }
 
     private static FormattedText FitText(string label, Rect area, StageLayer layer, Brush ink, double desired, bool preferSingleLine)

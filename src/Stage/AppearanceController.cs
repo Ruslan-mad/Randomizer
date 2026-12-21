@@ -22,7 +22,8 @@ public sealed class AppearanceController : IDisposable
     private readonly Dictionary<string, BitmapSource> _images = [];
     private readonly Dictionary<string, MediaPlayer> _players = [];
     private readonly Dictionary<StageScene, int> _versions = [];
-    private readonly HashSet<string> _paused = [];
+    private readonly HashSet<string> _paused = [], _playing = [], _ended = [];
+    private readonly Dictionary<SceneControl, StageScene> _editorPreviews = [];
     private readonly List<SceneTemplate> _templates = [];
     private readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private bool _dirty, _disposed;
@@ -193,9 +194,10 @@ public sealed class AppearanceController : IDisposable
 
     internal void Pause(StageStyle style, bool paused)
     {
-        if (Player(style) is not { } player) return;
-        if (paused) { _paused.Add(style.File!); player.Pause(); }
-        else { _paused.Remove(style.File!); player.Play(); }
+        if (Player(style) == null) return;
+        if (paused) _paused.Add(style.File!);
+        else _paused.Remove(style.File!);
+        SyncPlayers();
     }
 
     internal bool Paused(StageStyle style) => style.File != null && _paused.Contains(style.File);
@@ -213,8 +215,7 @@ public sealed class AppearanceController : IDisposable
         {
             if (signal.TrySetException(e.ErrorException)) return;
             if (_players.GetValueOrDefault(path) != player) return;
-            _players.Remove(path);
-            player.Close();
+            ForgetPlayer(path, player);
             Report("Воспроизведение прервано. Проверьте формат видео и доступ к файлу.");
         };
         try
@@ -224,11 +225,15 @@ public sealed class AppearanceController : IDisposable
             if (_disposed || version != _versions[scene]) return false;
             if (!player.HasVideo || player.NaturalVideoWidth == 0)
                 throw new InvalidDataException("Нет поддерживаемой видеодорожки.");
+            if (_players.ContainsKey(path)) return true;
             player.MediaEnded += (_, _) =>
             {
-                if (_disposed || VideoStyle(path) is not { } style) return;
-                if (style.Loop) { player.Position = TimeSpan.Zero; player.Play(); }
-                else { Pause(style, true); player.Position = TimeSpan.Zero; }
+                if (_disposed || _players.GetValueOrDefault(path) != player) return;
+                _ended.Add(path);
+                var style = VisibleVideo(path) ?? AssignedVideo(path);
+                if (style?.Loop != true) _paused.Add(path);
+                _playing.Remove(path);
+                SyncPlayers();
             };
             _players.Add(path, player);
             return true;
@@ -251,26 +256,63 @@ public sealed class AppearanceController : IDisposable
 
     private StageScene Active => Frame.ShowIntro || Frame.Phase == ScenePhase.Intro ? StageScene.Intro : StageScene.Draw;
 
-    private StageStyle? VideoStyle(string path) => GetStyle(Active).File == path ? GetStyle(Active)
-        : _designs.Values.Select(d => d.Style).FirstOrDefault(s => s.Background == Backdrop.Video && s.File == path);
+    internal void SetEditorPreview(SceneControl preview, StageScene? scene)
+    {
+        if (_disposed) return;
+        if (scene is { } visible)
+        {
+            if (_editorPreviews.TryGetValue(preview, out var previous) && previous == visible) return;
+            _editorPreviews[preview] = visible;
+        }
+        else if (!_editorPreviews.Remove(preview)) return;
+        SyncPlayers();
+    }
+
+    private StageStyle? AssignedVideo(string path) => _designs.Values.Select(d => d.Style)
+        .FirstOrDefault(s => s.Background == Backdrop.Video && s.File == path);
+
+    private StageStyle? LiveVideo(string path)
+    {
+        var active = GetStyle(Active);
+        return !Frame.Blackout && Frame.Phase != ScenePhase.Black && active.Visible &&
+            active.Background == Backdrop.Video && active.File == path ? active : null;
+    }
+
+    private StageStyle? VisibleVideo(string path) => LiveVideo(path) ?? _editorPreviews.Values.Select(GetStyle)
+        .FirstOrDefault(s => s.Visible && s.Background == Backdrop.Video && s.File == path);
+
+    private void ForgetPlayer(string path, MediaPlayer player)
+    {
+        _players.Remove(path);
+        _paused.Remove(path);
+        _playing.Remove(path);
+        _ended.Remove(path);
+        player.Close();
+    }
 
     private void SyncPlayers()
     {
         foreach (var (path, player) in _players.ToArray())
         {
-            var style = VideoStyle(path);
-            if (style == null)
+            if (AssignedVideo(path) == null)
             {
-                player.Close();
-                _players.Remove(path);
-                _paused.Remove(path);
+                ForgetPlayer(path, player);
                 continue;
             }
-            var audible = !Frame.Blackout && Frame.Phase != ScenePhase.Black && style.Visible
-                && style == GetStyle(Active) && style.Volume > 0 && player.HasAudio;
+
+            var live = LiveVideo(path);
+            bool audible = live is { Volume: > 0 } && player.HasAudio;
             player.IsMuted = !audible;
-            player.Volume = audible ? Math.Clamp(style.Volume, 0, 1) : 0;
-            if (!_paused.Contains(path)) player.Play();
+            player.Volume = audible ? Math.Clamp(live!.Volume, 0, 1) : 0;
+            if (!_paused.Contains(path) && (live != null || VisibleVideo(path) != null))
+            {
+                if (!_playing.Add(path)) continue;
+                if (_ended.Remove(path) && player.NaturalDuration.HasTimeSpan &&
+                    player.Position >= player.NaturalDuration.TimeSpan - TimeSpan.FromMilliseconds(50))
+                    player.Position = TimeSpan.Zero;
+                player.Play();
+            }
+            else if (_playing.Remove(path)) player.Pause();
         }
     }
 

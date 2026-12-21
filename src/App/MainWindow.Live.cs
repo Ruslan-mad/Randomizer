@@ -27,7 +27,7 @@ public partial class MainWindow
     private CancellationTokenSource? photoLoadCts;
     private bool photoPreparing;
     private bool photoImporting;
-    private static readonly Randomizer.Core.DrawKind[] Kinds = [DrawKind.Numbers, DrawKind.Numbers, DrawKind.Names, DrawKind.Photos, DrawKind.Tickets, DrawKind.Teams, DrawKind.Prizes, DrawKind.Weighted];
+    private static readonly Randomizer.Core.DrawKind[] Kinds = [DrawKind.Numbers, DrawKind.Numbers, DrawKind.Names, DrawKind.Photos, DrawKind.Tickets, DrawKind.Teams, DrawKind.Prizes];
     private readonly List<DrawEntry> photoEntries = [];
     private readonly HashSet<string> unavailablePhotoPaths = new(StringComparer.OrdinalIgnoreCase);
 
@@ -54,6 +54,7 @@ public partial class MainWindow
         changingKind = false;
         var kind = Kinds[KindBox.SelectedIndex];
         if (state == Live.Ready) Frame.Kind = kind.ToString();
+        if (state == Live.Ready && kind == DrawKind.Numbers) Frame.Digits = Math.Max(1, ToBox.Value.ToString().Length);
         loading = true;
         AnimationBox.ItemsSource = IsTextKind(KindBox.SelectedIndex) ? DrawAnimations.Text : DrawAnimations.Numeric;
         AnimationBox.SelectedItem = IsTextKind(KindBox.SelectedIndex) ? preferences.TextAnimation : preferences.Animation;
@@ -75,6 +76,7 @@ public partial class MainWindow
         NumberOptions.Visibility = VisibleIf(kind == DrawKind.Numbers);
         EntryOptions.Visibility = VisibleIf(kind != DrawKind.Numbers);
         TeamsOptions.Visibility = VisibleIf(kind == DrawKind.Teams);
+        TeamNamesPanel.Visibility = RenameTeamsButton.Visibility = VisibleIf(kind == DrawKind.Teams);
         PrizeOptions.Visibility = VisibleIf(kind == DrawKind.Prizes);
         ChoosePhotos.Visibility = VisibleIf(kind == DrawKind.Photos);
         PhotoList.Visibility = RemovePhoto.Visibility = VisibleIf(kind == DrawKind.Photos);
@@ -86,7 +88,6 @@ public partial class MainWindow
             DrawKind.Tickets => "Билеты — текстовые значения. Сохраняются префиксы и ведущие нули.",
             DrawKind.Teams => "Введите участников по одному в строке. Все участники попадут в команды.",
             DrawKind.Prizes => "Введите призы по одному в строке; укажите получателя.",
-            DrawKind.Weighted => "Имя и положительный целый вес: Имя | Вес. Один вариант на строку.",
             _ => "Введите имена по одному в строке. Лимит — 100 строк, 80 символов на имя."
         };
         UpdateControls();
@@ -246,11 +247,6 @@ public partial class MainWindow
         if (index == 3) return photoEntries.Count <= 100 && photoEntries.All(x => x.Label.Length is >= 1 and <= 80 && ResolvePhoto(x.ImagePath) != null);
         var rows = EntriesInput.Text.Split(['\r','\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (rows.Length > 100) return false;
-        if (index == 7) return rows.All(row =>
-        {
-            var parts = row.Split('|', 2, StringSplitOptions.TrimEntries);
-            return parts.Length == 2 && parts[0].Length is >= 1 and <= 80 && int.TryParse(parts[1], out var weight) && weight > 0;
-        });
         return rows.All(row => row.Length is >= 1 and <= 80);
     }
 
@@ -332,23 +328,18 @@ public partial class MainWindow
             var list = new List<DrawEntry>();
             foreach (var raw in rows)
             {
-                var label = raw; var weight = 1;
-                if (kind == DrawKind.Weighted)
-                {
-                    var parts = raw.Split('|', 2, StringSplitOptions.TrimEntries);
-                    if (parts.Length != 2 || !int.TryParse(parts[1], out weight) || weight < 1) throw new ArgumentException("Для взвешенного выбора используйте «Имя | положительный вес».");
-                    label = parts[0];
-                }
+                var label = raw;
                 if (label.Length is < 1 or > 80) throw new ArgumentException("Имя должно содержать от 1 до 80 символов.");
-                list.Add(new DrawEntry(label, null, weight));
+                list.Add(new DrawEntry(label));
             }
             entries = list;
             }
             if (kind == DrawKind.Prizes) { participant = ParticipantInput.Text.Trim(); if (participant.Length is < 1 or > 80) throw new ArgumentException("Укажите имя получателя (до 80 символов)."); }
         }
         return new DrawOptions(numeric ? FromBox.Value : 0, numeric ? ToBox.Value : 0, numeric ? CountBox.Value : 1, NoRepeatsBox.IsChecked == true,
-            DigitsBox.Value, (string)AnimationBox.SelectedItem, timed ? DrawMode.Timed : DrawMode.Manual,
-            timed ? TimeSpan.FromSeconds(DurationBox.Value) : null, practice, numeric ? manual : null, kind, entries, TeamCountBox.Value, participant);
+            numeric ? Math.Max(1, ToBox.Value.ToString().Length) : 1, (string)AnimationBox.SelectedItem, timed ? DrawMode.Timed : DrawMode.Manual,
+            timed ? TimeSpan.FromSeconds(DurationBox.Value) : null, practice, numeric ? manual : null, kind, entries, TeamCountBox.Value, participant,
+            kind == DrawKind.Teams ? teamNameValues.Take(TeamCountBox.Value).Select(x => x ?? "").ToArray() : null);
     }
 
     private void ValidateOptions()
@@ -403,7 +394,6 @@ public partial class MainWindow
         PreviewBorder.BorderThickness = new Thickness(practice ? 2 : 1);
         ReplayLast.IsEnabled = state == Live.Winner && !black;
         ReplayTest.IsEnabled = practice && ReplayLast.IsEnabled;
-        DigitsBox.IsEnabled = editable;
         RestoreButton.IsEnabled = editable && !practice;
         SessionButton.IsEnabled = ClearButton.IsEnabled = editable && !practice;
         TimeOptions.Visibility = VisibleIf(ModeBox.SelectedIndex == 0);
@@ -418,6 +408,9 @@ public partial class MainWindow
         ParticipantInput.IsEnabled = editable;
         TeamCountBox.IsEnabled = editable;
         ChoosePhotos.IsEnabled = RemovePhoto.IsEnabled = editable && !photoImporting;
+        var current = engine.Snapshot.Current;
+        RenameTeamsButton.IsEnabled = editable && current is { Revealed: true, Kind: DrawKind.Teams } &&
+            engine.Snapshot.Options?.TeamCount == TeamCountBox.Value;
         ProgressRow.Visibility = VisibleIf(running && options?.Mode == DrawMode.Timed);
         if (!active) TimeLeft.Text = "";
         IntroButton.IsEnabled = editable || state == Live.Replay || active || state == Live.Revealing;
@@ -523,6 +516,7 @@ public partial class MainWindow
         Frame.Digits = options.Digits;
         Frame.GridLayout = LayoutBox.SelectedIndex == 1;
         Frame.Animation = options.Animation;
+        if (options.Kind == DrawKind.Numbers) Frame.StartNumberAnimation(options.From, options.To);
         Frame.Progress = 0;
         Frame.Numbers.Clear();
         if (UseCountdown.IsChecked == true)
@@ -630,6 +624,23 @@ public partial class MainWindow
         Frame.Celebration = celebrate;
         Frame.Phase = ScenePhase.Winner;
         preview.InvalidateVisual();
+    }
+
+    private void RenameTeams(object sender, RoutedEventArgs e)
+    {
+        var snapshot = engine.Snapshot;
+        if (snapshot.Current is not { Revealed: true, Kind: DrawKind.Teams } current ||
+            snapshot.Options?.TeamCount != TeamCountBox.Value || !RenameTeamsButton.IsEnabled) return;
+        CaptureTeamNames();
+        try
+        {
+            var renamed = engine.RenameCurrentTeams(teamNameValues.Take(TeamCountBox.Value).ToArray());
+            SetWinner(renamed, Celebrate.IsChecked == true);
+            RefreshRecent();
+            if (HistoryPage.IsVisible) LoadHistory();
+            UpdateControls();
+        }
+        catch (Exception ex) { Report($"Не удалось применить названия команд. {ex.Message}"); }
     }
 
     private string? ResolvePhoto(string? relative)

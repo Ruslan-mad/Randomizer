@@ -39,6 +39,7 @@ internal static partial class Program
                 return 0;
             }
             string data = Path.Combine(root.FullName, "Data");
+            CheckLegacyWeightedSettings(Path.Combine(root.FullName, "LegacyWeighted"));
             Open(data);
             var expected = CheckConsole(args.Length > 1 ? args[1] : null);
             CheckKeyboard();
@@ -66,6 +67,11 @@ internal static partial class Program
             Field<ComboBox>("KindBox").SelectedIndex = 2;
             Check(Field<ComboBox>("AnimationBox").SelectedItem as string == "Волна", "Текстовый эффект восстановлен после обратного переключения.");
             Check(Field<NumberField>("CountBox").Value == 3, "Настройки тиража сохранены.");
+            Field<ComboBox>("KindBox").SelectedIndex = 5;
+            var restoredTeamFields = Descendants<TextBox>(Field<StackPanel>("TeamNamesPanel")).ToArray();
+            Check(restoredTeamFields[0].Text == "Оранжевые" && restoredTeamFields[1].Text == "Фиолетовые",
+                "Названия команд восстановлены после перезапуска.");
+            Field<ComboBox>("KindBox").SelectedIndex = 2;
             Check(Field<CheckBox>("SoundBox").IsChecked == false, "На новом пути сохранено отключение звука.");
             window.Close();
             Pump(100);

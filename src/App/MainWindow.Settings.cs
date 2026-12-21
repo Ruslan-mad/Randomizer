@@ -19,13 +19,15 @@ public partial class MainWindow
     {
         loading = true;
         var p = preferences;
-        KindBox.SelectedIndex = Math.Clamp(p.KindIndex ?? (p.Count > 1 ? 1 : 0), 0, 7);
+        int savedKind = p.KindIndex ?? (p.Count > 1 ? 1 : 0);
+        KindBox.SelectedIndex = savedKind == 7 ? (p.Count > 1 ? 1 : 0) : Math.Clamp(savedKind, 0, 6);
         ParticipantInput.Text = p.Participant;
         TeamCountBox.Text = p.TeamCount.ToString();
+        Array.Fill(teamNameValues, string.Empty);
+        Array.Copy(p.TeamNames ?? [], teamNameValues, Math.Min((p.TeamNames ?? []).Length, teamNameValues.Length));
         FromBox.Text = p.From.ToString();
         ToBox.Text = p.To.ToString();
         CountBox.Text = p.Count.ToString();
-        DigitsBox.Text = p.Digits.ToString();
         Nudge.Text = appearance.NudgeStep.ToString();
         DurationBox.Text = p.Seconds.ToString();
         CountdownBox.Text = p.CountdownSeconds.ToString();
@@ -42,7 +44,7 @@ public partial class MainWindow
         Celebrate.IsChecked = p.Celebrate;
         Frame.GridLayout = p.Grid;
         Frame.Celebration = p.Celebrate;
-        Frame.Digits = p.Digits;
+        Frame.Digits = Math.Max(1, p.To.ToString().Length);
         Frame.Count = p.Count;
         Frame.Animation = p.Animation;
         ShowPhotoNamesBox.IsChecked = p.ShowPhotoNames;
@@ -50,6 +52,7 @@ public partial class MainWindow
         loading = false;
         lastKindIndex = -1;
         KindChanged(KindBox, null!);
+        RebuildTeamNameFields();
         CancelAssignment();
     }
 
@@ -69,7 +72,7 @@ public partial class MainWindow
             Frame.GridLayout = LayoutBox.SelectedIndex == 1;
             if (state == Live.Ready)
             {
-                Frame.Digits = DigitsBox.Value;
+                Frame.Digits = Math.Max(1, ToBox.Value.ToString().Length);
                 Frame.Count = CountBox.Value;
             }
         }
@@ -104,7 +107,7 @@ public partial class MainWindow
         Frame.ShowPhotoNames = p.ShowPhotoNames;
         if (!practice)
         {
-            var selectedKind = Math.Clamp(KindBox.SelectedIndex, 0, 7);
+            var selectedKind = Math.Clamp(KindBox.SelectedIndex, 0, 6);
             if (selectedKind < 2 || CurrentEntryTextValid(selectedKind))
             {
                 p.KindIndex = selectedKind;
@@ -112,10 +115,49 @@ public partial class MainWindow
                     ? string.Join("\n", photoEntries.Select(x => x.Label + "\t" + x.ImagePath)) : EntriesInput.Text;
                 p.Participant = ParticipantInput.Text;
                 if (TeamCountBox.Value is >= 2 and <= 10) p.TeamCount = TeamCountBox.Value;
+                CaptureTeamNames();
+                p.TeamNames = teamNameValues.ToArray();
             }
             else valid = false;
         }
         return WritePreferences(p, valid);
+    }
+
+    private void TeamCountChanged()
+    {
+        CaptureTeamNames();
+        RebuildTeamNameFields();
+        OptionsChanged();
+    }
+
+    private void CaptureTeamNames()
+    {
+        if (rebuildingTeamNames) return;
+        for (int i = 0; i < teamNameBoxes.Count && i < teamNameValues.Length; i++)
+            teamNameValues[i] = teamNameBoxes[i].Text.Trim();
+    }
+
+    private void RebuildTeamNameFields()
+    {
+        rebuildingTeamNames = true;
+        TeamNamesPanel.Children.Clear(); teamNameBoxes.Clear();
+        int count = Math.Clamp(TeamCountBox.Value, 2, 10);
+        for (int i = 0; i < count; i++)
+        {
+            int index = i;
+            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2), LastChildFill = true };
+            var label = new TextBlock { Text = $"Команда {i + 1}", Width = 100, VerticalAlignment = VerticalAlignment.Center, FontSize = 15 };
+            var input = new TextBox { Text = teamNameValues[i] ?? "", MaxLength = 32, Height = 30, FontSize = 15, Padding = new Thickness(7, 3, 7, 3), ToolTip = "Необязательно, до 32 символов" };
+            input.TextChanged += (_, _) =>
+            {
+                teamNameValues[index] = input.Text.Trim();
+                if (!loading) { UpdateControls(); ScheduleSave(); }
+            };
+            teamNameBoxes.Add(input);
+            DockPanel.SetDock(label, Dock.Left); row.Children.Add(label); row.Children.Add(input);
+            TeamNamesPanel.Children.Add(row);
+        }
+        rebuildingTeamNames = false;
     }
 
     private bool CaptureDrawPreferences(Preferences p)
@@ -123,7 +165,7 @@ public partial class MainWindow
         bool valid = FromBox.Value >= 0 && ToBox.Value >= FromBox.Value && ToBox.Value <= 999999999;
         if (valid) { p.From = FromBox.Value; p.To = ToBox.Value; }
         if (CountBox.Value is >= 1 and <= 100) p.Count = CountBox.Value; else valid = false;
-        if (DigitsBox.Value is >= 1 and <= 9) p.Digits = DigitsBox.Value; else valid = false;
+        if (ToBox.Value >= 0) p.Digits = Math.Max(1, ToBox.Value.ToString().Length);
         if (DurationBox.Value is >= 1 and <= 86400) p.Seconds = DurationBox.Value;
         else if (ModeBox.SelectedIndex == 0) valid = false;
         if (CountdownBox.Value is >= 1 and <= 3600) p.CountdownSeconds = CountdownBox.Value;

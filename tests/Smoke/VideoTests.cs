@@ -47,11 +47,82 @@ internal static partial class Program
             player.MediaEnded += (_, _) => loops++;
             Until(() => loops > 0 && player.Position.TotalSeconds is > .05 and < 1, "Цикл перезапустил видеопоток.");
             Measure("Видеофон");
+            var introPath = Wait(controller.ImportAsync(videoPath));
+            if (!Wait(controller.PrepareVideo(StageScene.Intro, introPath))) throw new InvalidOperationException(controller.Error);
+            var introStyle = style with { File = introPath, Volume = 1 };
+            controller.Apply(StageScene.Intro, controller.Design(StageScene.Intro) with { Style = introStyle });
+            var introPlayer = controller.Player(introStyle)!;
+            void Held(MediaPlayer video, string message)
+            {
+                Pump(90);
+                var position = video.Position;
+                Pump(190);
+                Check((video.Position - position).Duration() < TimeSpan.FromMilliseconds(55), message);
+            }
+            void Moving(MediaPlayer video, string message)
+            {
+                var position = video.Position;
+                Until(() => (video.Position - position).Duration() > TimeSpan.FromMilliseconds(120), message);
+            }
+            Held(introPlayer, "Фон неактивной заставки стоит.");
+            player.Position = TimeSpan.FromSeconds(1.1);
+            Until(() => player.Position.TotalSeconds is > 1.18 and < 1.6, "Видео после перемотки воспроизводится в середине ролика.");
+            frame.ShowIntro = true;
+            Held(player, "При переходе на заставку фон розыгрыша стоит.");
+            Moving(introPlayer, "Фон заставки воспроизводится в эфире.");
+            var saved = player.Position;
+            int loopsAtResume = loops;
+            var resumeClock = Stopwatch.StartNew();
+            frame.ShowIntro = false;
+            // Immediately after Play, WPF can report the last seek target until its media clock advances.
+            Until(() => player.Position - saved > TimeSpan.FromMilliseconds(120), "Видео розыгрыша продолжилось после возврата.");
+            var delta = player.Position - saved;
+            var elapsed = resumeClock.Elapsed;
+            Check(loops == loopsAtResume && (delta - elapsed).Duration() < TimeSpan.FromMilliseconds(100),
+                $"Возврат сохраняет позицию фона. Позиция до возврата {saved.TotalMilliseconds:F0} мс, " +
+                $"прирост {delta.TotalMilliseconds:F0} мс за {elapsed.TotalMilliseconds:F0} мс.");
+            Held(introPlayer, "Видео заставки на паузе после возврата.");
+            frame.Blackout = true;
+            Held(player, "Чёрный экран приостановил видео.");
+            frame.Blackout = false;
+            Moving(player, "Снятие чёрного экрана возобновило видео.");
+            controller.Apply(scene, controller.Design(scene) with { Style = style with { Visible = false } });
+            Held(player, "Скрытый фон не воспроизводится.");
+            controller.Apply(scene, controller.Design(scene) with { Style = style });
+            Moving(player, "Повторный показ фона возобновил видео.");
+            var editor = new SceneControl(controller) { Editing = StageScene.Intro };
+            var editorHost = Host(editor, 320, 180);
+            try
+            {
+                Moving(introPlayer, "Видимый редактор воспроизводит другую сцену.");
+                Check(introPlayer.IsMuted, "Неэфирная сцена редактора без звука.");
+                Moving(player, "При открытом редакторе эфир продолжает показ.");
+                editor.Editing = StageScene.Draw;
+                Held(introPlayer, "Смена сцены редактора приостановила оставленную сцену.");
+                editor.Editing = StageScene.Intro;
+                Moving(introPlayer, "Возврат в превью возобновил заставку.");
+                editor.Visibility = Visibility.Collapsed;
+                Held(introPlayer, "Скрытие редактора приостановило заставку.");
+            }
+            finally { editorHost.Close(); }
+            controller.Pause(style, true);
+            frame.ShowIntro = true;
+            frame.ShowIntro = false;
+            Held(player, "Ручная пауза сохраняется при смене сцены.");
+            controller.Pause(style, false);
+            controller.Apply(StageScene.Intro, controller.Design(StageScene.Intro) with { Style = style });
+            Check(controller.Player(style) == player, "Обе сцены используют один плеер общего видео.");
+            frame.ShowIntro = true;
+            Moving(player, "Общий фон продолжает играть при переходе между сценами.");
+            frame.ShowIntro = false;
             Check(controller.Flush(), "Оформление с видео сохранено.");
             style = style with { Loop = false };
             controller.Apply(scene, controller.Design(scene) with { Style = style });
             player.Position = player.NaturalDuration.TimeSpan - TimeSpan.FromMilliseconds(260);
             Until(() => controller.Paused(style), "Без цикла видео останавливается в конце.");
+            frame.Blackout = true;
+            frame.Blackout = false;
+            Held(player, "Конец видео без цикла сохраняется после чёрного экрана.");
             string broken = Path.Combine(folder, "broken.mp4");
             File.WriteAllText(broken, "not a media stream");
             Check(!Wait(controller.PrepareVideo(scene, "broken.mp4")) && controller.Error != null &&

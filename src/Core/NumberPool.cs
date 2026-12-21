@@ -9,12 +9,15 @@ internal sealed class NumberPool
     private readonly DrawEntry[] _entries;
     private readonly DrawEntry[] _availableEntries;
     private readonly HashSet<string> _excludedEntries;
+    private readonly IReadOnlyList<string> _teamNames = [];
 
     public NumberPool(DrawOptions options, IEnumerable<DrawResult> previous)
     {
         _from = 0; _available = 0; _excluded = [];
         _options = options;
         if (!Enum.IsDefined(options.Kind)) throw new ArgumentException("Выберите вид розыгрыша.");
+        if (options.Kind == DrawKind.Weighted)
+            throw new InvalidOperationException("Взвешенный выбор больше не поддерживается.");
         if (options.From < 0 || options.To > 999_999_999 || options.From > options.To)
             throw new ArgumentException("Укажите диапазон от 0 до 999 999 999. Начало должно быть не больше конца.");
         if (options.Count is < 1 or > 100)
@@ -42,13 +45,12 @@ internal sealed class NumberPool
                 throw new ArgumentException("Для каждой фотографии укажите путь к локальной копии.");
             if (options.Kind == DrawKind.Teams && (options.TeamCount < 2 || options.TeamCount > Math.Min(10, input.Length)))
                 throw new ArgumentException("Число команд должно быть от 2 до меньшего из 10 и числа участников.");
+            if (options.Kind == DrawKind.Teams)
+                _teamNames = TeamNameRules.Normalize(options.TeamCount, options.TeamNames);
             if (options.Kind == DrawKind.Prizes && string.IsNullOrWhiteSpace(options.Participant))
                 throw new ArgumentException("Укажите участника для розыгрыша приза.");
             if (options.Participant?.Trim().Length > 80)
                 throw new ArgumentException("Имя участника не должно превышать 80 символов.");
-            if (options.Kind == DrawKind.Weighted &&
-                (_entries.Any(e => e.Weight <= 0) || _entries.Sum(e => (long)e.Weight) > int.MaxValue))
-                throw new ArgumentException("Вес должен быть положительным, сумма весов не должна превышать 2 147 483 647.");
             if (options.Kind != DrawKind.Photos && _entries.Select(e => e.Label).Distinct(StringComparer.OrdinalIgnoreCase).Count() != _entries.Length)
                 throw new ArgumentException("Названия не должны повторяться.");
             if (options.Kind == DrawKind.Photos && _entries.Select(e => e.ImagePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != _entries.Length)
@@ -64,6 +66,7 @@ internal sealed class NumberPool
             return;
         }
         _entries = [];
+        _teamNames = [];
         _availableEntries = [];
         _excludedEntries = new(StringComparer.OrdinalIgnoreCase);
 
@@ -100,16 +103,9 @@ internal sealed class NumberPool
                 (shuffled[i], shuffled[j]) = (shuffled[j], shuffled[i]);
             }
             return Array.AsReadOnly(shuffled.Select((e, i) =>
-                new DrawItem(e.Label, e.ImagePath, $"Команда {i % _options.TeamCount + 1}")).ToArray());
+                new DrawItem(e.Label, e.ImagePath, _teamNames[i % _options.TeamCount])).ToArray());
         }
         if (_options.Kind == DrawKind.Prizes && _options.NoRepeats && available.Length == 0) throw new InvalidOperationException("Все призы уже разыграны.");
-        if (_options.Kind == DrawKind.Weighted)
-        {
-            long total = available.Sum(e => (long)e.Weight);
-            var rank = (long)next((int)total);
-            var chosen = available.First(e => (rank -= e.Weight) < 0);
-            return [new(chosen.Label, chosen.ImagePath)];
-        }
         var selected = _options.Kind == DrawKind.Prizes
             ? new[] { available[next(available.Length)] }
             : SelectEntries(available, Math.Min(count, available.Length), next);

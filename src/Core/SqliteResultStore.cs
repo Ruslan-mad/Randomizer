@@ -188,6 +188,34 @@ public sealed partial class SqliteResultStore : IResultStore, IDisposable
     public void MarkRevealed(Guid drawId) =>
         Write("UPDATE draws SET revealed=1 WHERE id=$id", ("$id", drawId.ToString()));
 
+    public void RenameTeams(Guid drawId, Guid sessionId, IReadOnlyList<DrawItem> items)
+    {
+        string json = JsonSerializer.Serialize(items);
+        using var transaction = _db.BeginTransaction();
+        using var command = _db.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            UPDATE draws SET items=$items
+            WHERE id=$id AND session=$session AND kind=$kind AND rehearsal=0 AND revealed=1
+            """;
+        command.Parameters.AddWithValue("$items", json);
+        command.Parameters.AddWithValue("$id", drawId.ToString());
+        command.Parameters.AddWithValue("$session", sessionId.ToString());
+        command.Parameters.AddWithValue("$kind", (int)DrawKind.Teams);
+        if (command.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("Не удалось обновить названия команд текущего тиража.");
+
+        command.CommandText = """
+            SELECT COUNT(*) FROM draws
+            WHERE id=$id AND session=$session AND kind=$kind AND items=$items AND revealed=1
+            """;
+        if ((long)command.ExecuteScalar()! != 1)
+            throw new InvalidOperationException("Названия команд не совпали с записанным результатом.");
+
+        transaction.Commit();
+        Backup();
+    }
+
     public void Save(DrawResult result)
     {
         if (result.Rehearsal) throw new InvalidOperationException("Репетицию нельзя сохранять в историю.");

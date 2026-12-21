@@ -31,6 +31,11 @@ public sealed class SceneFrame : INotifyPropertyChanged
     private bool _celebration = true;
     private string? _introTitle = "РОЗЫГРЫШ НАЧИНАЕТСЯ";
 
+    private readonly NumberAnimation _numberAnimation = new();
+    public void StartNumberAnimation(int from, int to) => _numberAnimation.Start(from, to);
+    internal int AnimationDigits => _numberAnimation.Digits;
+    internal string[] AnimationRow(long step, int count) => _numberAnimation.Row(step, count);
+
     public event PropertyChangedEventHandler? PropertyChanged;
     public string Kind { get => _kind; set => Set(ref _kind, value ?? "Numbers"); }
     public IReadOnlyList<SceneItem> Candidates { get => _candidates; set => Set(ref _candidates, value ?? []); }

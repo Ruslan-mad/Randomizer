@@ -28,10 +28,11 @@ public sealed partial class SceneControl : FrameworkElement
     }
     private readonly SceneDesign? _card;
     private StageScene? _editing;
+    private Window? _editorWindow;
     internal StageScene? Editing
     {
         get => _editing;
-        set { _editing = value; Refresh(); }
+        set { _editing = value; UpdateEditorPreview(); Refresh(); }
     }
     public AppearanceController Controller { get; }
     public event Action? WinnerRendered;
@@ -50,6 +51,12 @@ public sealed partial class SceneControl : FrameworkElement
             controller.Frame.Numbers.CollectionChanged += NumbersChanged;
             controller.Changed += Changed;
             PhotosReady += InvalidateVisual;
+            if (Editing != null)
+            {
+                _editorWindow = Window.GetWindow(this);
+                if (_editorWindow != null) _editorWindow.StateChanged += EditorWindowStateChanged;
+                UpdateEditorPreview();
+            }
             Refresh();
         };
         Unloaded += (_, _) =>
@@ -58,10 +65,17 @@ public sealed partial class SceneControl : FrameworkElement
             controller.Frame.Numbers.CollectionChanged -= NumbersChanged;
             controller.Changed -= Changed;
             PhotosReady -= InvalidateVisual;
+            if (_editorWindow != null) _editorWindow.StateChanged -= EditorWindowStateChanged;
+            _editorWindow = null;
+            Controller.SetEditorPreview(this, null);
             Animate(false);
         };
-        IsVisibleChanged += (_, _) => Refresh();
+        IsVisibleChanged += (_, _) => { UpdateEditorPreview(); Refresh(); };
     }
+
+    private void EditorWindowStateChanged(object? sender, EventArgs e) => UpdateEditorPreview();
+    private void UpdateEditorPreview() => Controller.SetEditorPreview(this,
+        IsLoaded && IsVisible && _editorWindow?.WindowState != WindowState.Minimized ? Editing : null);
 
     private void FrameChanged(object? s, PropertyChangedEventArgs e) => Refresh();
     private void NumbersChanged(object? s, NotifyCollectionChangedEventArgs e) => InvalidateVisual();
@@ -222,7 +236,7 @@ public sealed partial class SceneControl : FrameworkElement
         bool flip = running && f.Animation == "Перекидное табло";
         bool stepping = running && f.Animation == "По разрядам";
         bool premium = l.FontFamily == SceneDesign.GoldFont;
-        var digits = sample ? 3 : f.Digits;
+        var digits = sample ? 3 : running ? f.AnimationDigits : f.Digits;
         string[] labels = [];
         if (phase == ScenePhase.Winner)
         {
@@ -248,6 +262,13 @@ public sealed partial class SceneControl : FrameworkElement
         pitch = Math.Min(pitch, cw / digits);
         var w = Math.Min(h * ratio * .97, pitch * .98);
         var time = f.Seconds;
+        double beat = time * (reels ? 3.2 : flip ? 3.6 : stepping ? 2.7 : 6);
+        long step = (long)Math.Floor(beat);
+        double fraction = beat - step;
+        var current = running ? f.AnimationRow(step, count) : null;
+        var next = reels || flip ? f.AnimationRow(step + 1, count) : null;
+        var previous = reels ? f.AnimationRow(step - 1, count) : null;
+        var following = reels ? f.AnimationRow(step + 2, count) : null;
         double settling = !sample && !f.SessionSummary && f.Settling && phase == ScenePhase.Winner
             ? Math.Pow(Math.Max(0, 1 - time / SettleSeconds), 2) : 0;
         for (int i = 0; i < count; i++)
@@ -261,12 +282,47 @@ public sealed partial class SceneControl : FrameworkElement
             var slots = str?.Length ?? digits;
             if (col > 0)
                 dc.DrawRectangle(StageArt.Ink(l.Color), null, new Rect(cx - cw / 2, cy - h * .33, Math.Clamp(h * .027, 1.5, 7), h * .66));
+            if (reels)
+            {
+                dc.PushClip(new RectangleGeometry(new Rect(cx - cw / 2, cy - ch / 2, cw, ch)));
+                if (count < 12) dc.PushOpacityMask(ReelFade);
+                for (int lane = -1; lane <= 2; lane++)
+                {
+                    double offset = lane - fraction;
+                    if (Math.Abs(offset) > 1.42) continue;
+                    string value = lane switch { -1 => previous![i], 0 => current![i], 1 => next![i], _ => following![i] };
+                    double center = cx + (count == 1 ? (cw - value.Length * pitch) * l.Align / 2 : 0);
+                    dc.PushOpacity(Math.Max(.05, 1 - Math.Abs(offset) * .74));
+                    for (int j = 0; j < value.Length; j++)
+                        StageArt.Digit(dc, value[j] - '0', l, center + (j + .5 - value.Length / 2d) * pitch,
+                            cy + offset * h * 1.12, w, h);
+                    dc.Pop();
+                }
+                if (count < 12) dc.Pop();
+                dc.Pop();
+                continue;
+            }
+            if (running)
+            {
+                str = flip && fraction >= .5 ? next![i] : current![i];
+                slots = str.Length;
+            }
             if (count == 1) cx += (cw - slots * pitch) * l.Align / 2;
             for (int j = 0; j < slots; j++)
             {
                 var x = cx + (j + .5 - slots / 2d) * pitch;
-                var seed = i * 7 + j * 3;
-                if (str != null)
+                if (flip)
+                    Flip(dc, l, theme, x, cy, pitch * .94, h, str![j] - '0', fraction);
+                else if (stepping)
+                {
+                    bool highlighted = j == (int)(step % slots);
+                    dc.PushOpacity(highlighted ? 1 : .62);
+                    StageArt.Digit(dc, str![j] - '0', l, x, cy, w, h);
+                    dc.Pop();
+                    if (highlighted)
+                        dc.DrawRoundedRectangle(StageArt.Ink(l.Color), null, new Rect(x - w * .27, cy + h * .48, w * .54, h * .025), 2, 2);
+                }
+                else if (str != null)
                 {
                     double y = cy, height = h;
                     if (settling > 0)
@@ -296,51 +352,17 @@ public sealed partial class SceneControl : FrameworkElement
                     dc.DrawRoundedRectangle(StageArt.Ink(l.Color), null, new(x - w * .32, cy - h * .045, w * .64, h * .09), h * .04, h * .04);
                     dc.Pop();
                 }
-                else if (reels)
-                {
-                    var t = time * (4.8 + (j % 4) * .32) + seed;
-                    dc.PushClip(new RectangleGeometry(new(x - pitch / 2, cy - .5 * ch, pitch, ch)));
-                    if (count < 12) dc.PushOpacityMask(ReelFade);
-                    for (int k = -1; k <= 2; k++)
-                    {
-                        var offset = k - t % 1;
-                        if (Math.Abs(offset) > 1.42) continue;
-                        dc.PushOpacity(Math.Max(.05, 1 - Math.Abs(offset) * .74));
-                        StageArt.Digit(dc, ((int)t + k + 10) % 10, l, x, cy + offset * h * 1.12, w, h);
-                        dc.Pop();
-                    }
-                    if (count < 12) dc.Pop();
-                    dc.Pop();
-                }
-                else if (flip) Flip(dc, l, theme, x, cy, pitch * .94, h, time * 4 + seed + .2 * j);
-                else
-                {
-                    var t = time * 18;
-                    if (stepping)
-                    {
-                        var cycle = Math.Max(2, (slots + 1) * .43);
-                        var stopAt = .45 + j * (cycle - .48) / slots;
-                        var progress = time % cycle;
-                        t = (time - Math.Max(progress - stopAt, 0)) * 18;
-                        if (progress < stopAt) dc.PushOpacity(.5);
-                        else dc.PushOpacity(1);
-                    }
-                    StageArt.Digit(dc, (int)(seed + Math.Floor(t) * (j % 2 == 0 ? 7 : 3)) % 10, l, x, cy, w, h);
-                    if (stepping) dc.Pop();
-                }
             }
         }
         return phase == ScenePhase.Winner;
     }
 
-    private static void Flip(DrawingContext dc, StageLayer layer, SceneTheme theme, double x, double y, double w, double h, double t)
+    private static void Flip(DrawingContext dc, StageLayer layer, SceneTheme theme, double x, double y, double w, double h, int digit, double phase)
     {
         bool light = theme == SceneTheme.Minimal;
         var face = StageArt.Ink(light ? "#061C3B" : "#201C2D");
         var l = light || theme == SceneTheme.Party ? layer with { Color = "#FBF3E8", Shadow = 0 } : layer;
         var rect = new Rect(x - w * .5, y - h * .59, w, h * 1.18);
-        var phase = t % 1;
-        var digit = (int)t % 10;
         dc.DrawRoundedRectangle(face, null, rect, w * .08, w * .08);
         void Half(bool top, int value, double sy)
         {
@@ -351,10 +373,9 @@ public sealed partial class SceneControl : FrameworkElement
             dc.Pop();
             dc.Pop();
         }
-        Half(true, (digit + 1) % 10, 1);
-        Half(false, digit, 1);
-        if (phase < .5) Half(true, digit, 1 - phase * 2);
-        else Half(false, (digit + 1) % 10, phase * 2 - 1);
+        double fold = Math.Clamp((phase - .2) / .6, 0, 1);
+        Half(true, digit, fold <= .5 ? 1 - fold * 2 : 1);
+        Half(false, digit, fold <= .5 ? 1 : fold * 2 - 1);
         dc.DrawRectangle(Brushes.Black, null, new(rect.X, y - h * .006, w, h * .012));
         foreach (var side in new[] { -.46, .46 })
             dc.DrawRoundedRectangle(Brushes.Silver, null, new(x + side * w - w * .012, y - h * .04, w * .024, h * .08), 2, 2);

@@ -50,6 +50,7 @@ internal static partial class Program
             Save(Render(tv, 1920, 1080), "20-tv-countdown");
             frame.Phase = ScenePhase.Running;
             string[] animations = ["Перебор", "Барабаны", "По разрядам", "Перекидное табло"];
+            CheckNumberAnimation(frame, preview, tv, animations);
             foreach (var theme in Enum.GetValues<SceneTheme>())
             {
                 controller.Apply(StageScene.Draw, SceneDesign.BuiltIn(StageScene.Draw, theme));
@@ -160,6 +161,48 @@ internal static partial class Program
         Check(restored.Templates.Single().Name == "Фестиваль" &&
             restored.GetLayers(StageScene.Intro).Any(l => l.Text == "Фестиваль" && l.X == 920) &&
             restored.GetStyle(StageScene.Draw).Theme == SceneTheme.Premium, "Сцены и шаблон восстановлены из Data.");
+    }
+
+    private static void CheckNumberAnimation(SceneFrame frame, SceneControl preview, SceneControl tv, string[] animations)
+    {
+        foreach (var (from, to, count) in new[] { (0, 0, 1), (7, 12, 6), (7, 12, 10), (1, 150, 100), (0, 999_999_999, 100) })
+        {
+            frame.StartNumberAnimation(from, to);
+            bool valid = true;
+            for (int step = -1; step <= 100; step++)
+            {
+                var row = frame.AnimationRow(step, count);
+                valid &= row.Length == count && row.Distinct().Count() == Math.Min(count, to - from + 1) &&
+                    row.All(label => int.TryParse(label, out int n) && n >= from && n <= to && n.ToString() == label);
+            }
+            Check(valid, $"Визуальные числа {from}…{to}: допустимые значения, натуральная длина и максимум уникальных позиций.");
+        }
+        frame.StartNumberAnimation(1, 150);
+        var sequence = frame.AnimationRow(0, 100);
+        frame.StartNumberAnimation(1, 150);
+        Check(!sequence.SequenceEqual(frame.AnimationRow(0, 100)), "Новый запуск меняет визуальный ряд.");
+        frame.Digits = 1;
+        Check(frame.AnimationDigits == 3, "Диапазон до 150 помещается при настройке одного разряда.");
+        frame.Phase = ScenePhase.Running;
+        frame.Count = 1;
+        for (int i = 0; i < animations.Length; i++)
+        {
+            frame.Animation = animations[i];
+            frame.Seconds = .72;
+            var rendered = Pixels(Render(preview, 640, 360));
+            Check(rendered.SequenceEqual(Pixels(Render(tv, 640, 360))), $"Синхронный показ целых чисел: {animations[i]}.");
+            Save(Render(preview, 1920, 1080), $"number-range-{i + 1}");
+        }
+        frame.StartNumberAnimation(0, 999_999_999);
+        frame.Count = 100;
+        foreach (var effect in animations)
+        {
+            frame.Animation = effect;
+            Check(Pixels(Render(preview, 640, 360)).SequenceEqual(Pixels(Render(tv, 640, 360))), $"100 больших чисел: {effect}.");
+        }
+        frame.StartNumberAnimation(1, 100);
+        frame.Count = 1;
+        frame.Digits = 3;
     }
 
     private static byte[] Pixels(BitmapSource bitmap)

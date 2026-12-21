@@ -70,6 +70,15 @@ internal static class StageArt
         dc.Pop();
     }
 
+    private static readonly Dictionary<Geometry, Rect> GeometryBounds = [];
+    private static Rect BoundsOf(Geometry geometry)
+    {
+        if (!geometry.IsFrozen) return geometry.Bounds;
+        if (GeometryBounds.TryGetValue(geometry, out var bounds)) return bounds;
+        if (GeometryBounds.Count >= 256) GeometryBounds.Clear();
+        return GeometryBounds[geometry] = geometry.Bounds;
+    }
+
     internal static Rect Fit(double width, double height, Rect bounds, bool cover = false)
     {
         var scale = cover ? Math.Max(bounds.Width / width, bounds.Height / height) : Math.Min(bounds.Width / width, bounds.Height / height);
@@ -86,7 +95,7 @@ internal static class StageArt
             return;
         }
         var shape = layer.Kind == "Logo" ? Star : Shape(layer.Text, layer);
-        var b = shape.Bounds;
+        var b = BoundsOf(shape);
         if (b.IsEmpty || b.Width <= 0 || b.Height <= 0) return;
         var fit = Fit(b.Width, b.Height, layer.Bounds);
         var k = layer.Kind == "Logo" ? fit.Height / b.Height : Math.Min(layer.FontSize / 700, fit.Height / b.Height);
@@ -137,8 +146,10 @@ internal static class StageArt
             SceneDesign.NeonFont => Digits.Neon[digit],
             _ => Shape(digit.ToString(CultureInfo.InvariantCulture), layer with { Tracking = 0 })
         };
-        if (g.Bounds.IsEmpty || g.Bounds.Height < .01) return;
-        var width = Math.Min(w, h * g.Bounds.Width / g.Bounds.Height * (layer.FontFamily == SceneDesign.NeonFont ? 1.07 : 1.2));
+
+        var bounds = BoundsOf(g);
+        if (bounds.IsEmpty || bounds.Height < .01) return;
+        var width = Math.Min(w, h * bounds.Width / bounds.Height * (layer.FontFamily == SceneDesign.NeonFont ? 1.07 : 1.2));
         if (layer.FontFamily == SceneDesign.GoldFont) width = digit == 1 ? w * .72 : w;
         if (layer.FontFamily == SceneDesign.NeonFont) width = digit == 1 ? w * .62 : w;
         Draw(dc, g, layer, x, y, width, h);
@@ -146,7 +157,7 @@ internal static class StageArt
 
     private static void Draw(DrawingContext dc, Geometry geometry, StageLayer layer, double x, double y, double w, double h)
     {
-        var b = geometry.Bounds;
+        var b = BoundsOf(geometry);
         if (w <= 0 || h <= 0 || b.Width <= 0 || b.Height <= 0) return;
         var key = (layer, geometry);
         if (!Paint.TryGetValue(key, out var art))

@@ -100,6 +100,8 @@
         <TextBlock x:Name="EntryHint" Text="Введите участников: по одному в строке. Лимит — 100 строк, 80 символов на имя." TextWrapping="Wrap" FontSize="15" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,7"/>
         <TextBox x:Name="EntriesInput" VerticalContentAlignment="Top" HorizontalScrollBarVisibility="Auto" MaxLength="12000" AcceptsReturn="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" Height="150" FontSize="16" ToolTip="Один участник на строку"/>
         <DockPanel x:Name="TeamsOptions" Margin="0,8,0,0" Visibility="Collapsed"><local:NumberField x:Name="TeamCountBox" DockPanel.Dock="Right" Width="90" Minimum="2" Maximum="10"/><TextBlock Text="Команд" VerticalAlignment="Center"/></DockPanel>
+        <StackPanel x:Name="TeamNamesPanel" Margin="0,6,0,0"/>
+        <Button x:Name="RenameTeamsButton" Content="Применить названия" Margin="0,7,0,0" Click="RenameTeams" Visibility="Collapsed"/>
         <DockPanel x:Name="PrizeOptions" Margin="0,8,0,0" Visibility="Collapsed"><TextBox x:Name="ParticipantInput" DockPanel.Dock="Right" Width="185" MaxLength="80"/><TextBlock Text="Получатель" VerticalAlignment="Center"/></DockPanel>
         <Button x:Name="ChoosePhotos" Content="Добавить фотографии…" Margin="0,8,0,0" Click="ChoosePhotoFiles" Visibility="Collapsed"/>
         <CheckBox x:Name="ShowPhotoNamesBox" Content="Показывать названия" Margin="0,8,0,0" Visibility="Collapsed"/>
@@ -355,11 +357,7 @@
         <CheckBox x:Name="HidePointer" Content="Скрывать курсор на телевизоре" Margin="0,15,0,0"/>
         <CheckBox x:Name="StayAwake" Content="Не отключать экран и не переходить в спящий режим" Margin="0,15,0,0"/>
         <CheckBox x:Name="Celebrate" Content="Эффект победы" Margin="0,15,0,0"/>
-        <Grid Margin="0,17,0,0">
-         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="48"/><ColumnDefinition/></Grid.ColumnDefinitions>
-         <DockPanel><local:NumberField DockPanel.Dock="Right" x:Name="Nudge" Width="112" Minimum="1" Maximum="100"/><TextBlock Text="Шаг стрелок редактора, пикселей"/></DockPanel>
-        <DockPanel Grid.Column="2"><local:NumberField DockPanel.Dock="Right" x:Name="DigitsBox" Width="112" Minimum="1" Maximum="9"/><TextBlock Text="Разрядов в анимации"/></DockPanel>
-        </Grid>
+        <DockPanel Margin="0,17,0,0"><local:NumberField DockPanel.Dock="Right" x:Name="Nudge" Width="112" Minimum="1" Maximum="100"/><TextBlock Text="Шаг стрелок редактора, пикселей"/></DockPanel>
        </StackPanel>
        <ContentControl x:Name="SoundSection" HorizontalContentAlignment="Stretch"/>
        <StackPanel x:Name="KeysSection">

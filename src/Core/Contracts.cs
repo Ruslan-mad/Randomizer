@@ -18,7 +18,8 @@ public sealed record DrawOptions(
     DrawMode Mode = DrawMode.Manual, TimeSpan? Duration = null,
     bool Rehearsal = false, IReadOnlyList<int>? ManualNumbers = null,
     DrawKind Kind = DrawKind.Numbers, IReadOnlyList<DrawEntry>? Entries = null,
-    int TeamCount = 2, string? Participant = null);
+    int TeamCount = 2, string? Participant = null,
+    IReadOnlyList<string>? TeamNames = null);
 
 public sealed record DrawResult(
     Guid Id, Guid SessionId, DateTimeOffset CreatedAt, IReadOnlyList<int> Numbers,
@@ -45,6 +46,30 @@ public interface IResultStore
     void Save(DrawResult result);
     void BeginSession(Guid sessionId);
     void MarkRevealed(Guid drawId);
+    void RenameTeams(Guid drawId, Guid sessionId, IReadOnlyList<DrawItem> items);
     void EndSession(Guid sessionId);
     void DeleteCompletedSessions(Guid activeSessionId);
+}
+
+internal static class TeamNameRules
+{
+    public static IReadOnlyList<string> Normalize(int count, IReadOnlyList<string>? names)
+    {
+        if (names != null && names.Count != count)
+            throw new ArgumentException("Количество названий должно совпадать с количеством команд.");
+
+        var normalized = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            var name = names?[i]?.Trim();
+            if (string.IsNullOrEmpty(name)) name = $"Команда {i + 1}";
+            if (name.Length > 32 || name.Contains('\r') || name.Contains('\n'))
+                throw new ArgumentException("Название команды — до 32 символов без перевода строки.");
+            normalized[i] = name;
+        }
+
+        if (normalized.Distinct(StringComparer.OrdinalIgnoreCase).Count() != count)
+            throw new ArgumentException("Названия команд не должны повторяться.");
+        return Array.AsReadOnly(normalized);
+    }
 }

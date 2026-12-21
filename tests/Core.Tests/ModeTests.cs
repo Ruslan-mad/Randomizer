@@ -69,17 +69,154 @@ public sealed class ModeTests : IDisposable
         Assert.Equal(3, next.Items!.Count);
     }
 
-    [Theory]
-    [InlineData(0, 0)]
-    [InlineData(-1, 1)]
-    [InlineData(1, -1)]
-    [InlineData(int.MaxValue, 1)]
-    public void WeightedModeRejectsNonPositiveOrOverflowingWeights(int first, int second)
+    [Fact]
+    public void WeightedKindCannotStartANewDraw()
     {
         using var store = _data.Open();
         var engine = new DrawEngine(store);
-        Assert.Throws<ArgumentException>(() => engine.ValidateStart(new(0, 0, Kind: DrawKind.Weighted,
-            Entries: [new DrawEntry("A", Weight: first), new DrawEntry("B", Weight: second)])));
+        Assert.Throws<InvalidOperationException>(() => engine.ValidateStart(new(0, 0, Kind: DrawKind.Weighted,
+            Entries: [new DrawEntry("A", Weight: 1)])));
+    }
+
+    [Fact]
+    public void TeamNamesTrimFallbackAndUseStartSnapshot()
+    {
+        using var store = _data.Open();
+        var engine = new DrawEngine(store, new Clock(), _ => 0);
+        var entries = new[] { new DrawEntry("A"), new DrawEntry("B"), new DrawEntry("C"), new DrawEntry("D") };
+        var names = new[] { "  Falcons  ", "  " };
+        engine.Start(new(0, 0, Kind: DrawKind.Teams, Entries: entries, TeamCount: 2, TeamNames: names));
+        entries[0] = new DrawEntry("Changed");
+        names[0] = "Changed Team";
+        names[1] = "Changed Team 2";
+        Assert.True(engine.Stop());
+        var result = engine.Snapshot.Current!;
+        Assert.Equal(new[] { "Falcons", "Команда 2" }, result.Items!
+            .Select(i => i.Group).Distinct().OrderBy(x => x == "Falcons" ? 0 : 1));
+        Assert.DoesNotContain(result.Items!, i => i.Label == "Changed");
+    }
+
+    [Theory]
+    [InlineData("same", " SAME ")]
+    [InlineData("Команда 2", "")]
+    [InlineData("New\nTeam", "Blue")]
+    [InlineData("123456789012345678901234567890123", "Blue")]
+    public void TeamNamesRejectDuplicatesNewlinesAndLongLabels(string first, string second)
+    {
+        using var store = _data.Open();
+        var engine = new DrawEngine(store);
+        Assert.Throws<ArgumentException>(() => engine.ValidateStart(new(0, 0, Kind: DrawKind.Teams,
+            Entries: [new DrawEntry("A"), new DrawEntry("B")], TeamCount: 2, TeamNames: [first, second])));
+    }
+
+    [Fact]
+    public void TeamNamesRequireOneNamePerTeam()
+    {
+        using var store = _data.Open();
+        var engine = new DrawEngine(store);
+        Assert.Throws<ArgumentException>(() => engine.ValidateStart(new(0, 0, Kind: DrawKind.Teams,
+            Entries: [new DrawEntry("A"), new DrawEntry("B"), new DrawEntry("C")], TeamCount: 2,
+            TeamNames: ["Only one"] )));
+    }
+
+    [Fact]
+    public void RenameTeamsUpdatesOnlyCurrentDrawAndSurvivesRestart()
+    {
+        DrawResult previous;
+        DrawResult renamed;
+        using (var store = _data.Open())
+        {
+            var engine = new DrawEngine(store, new Clock(), _ => 0);
+            var entries = new[] { new DrawEntry("A"), new DrawEntry("B"), new DrawEntry("C"), new DrawEntry("D") };
+            previous = engine.Draw(new(0, 0, Kind: DrawKind.Teams, Entries: entries, TeamCount: 2,
+                TeamNames: ["Blue", "Gold"]));
+            var current = engine.Draw(new(0, 0, Kind: DrawKind.Teams, Entries: entries, TeamCount: 2,
+                TeamNames: ["Red", "Green"]));
+            renamed = engine.RenameCurrentTeams([" North ", "South"]);
+            Assert.Equal(current.Id, renamed.Id);
+            Assert.Equal(new[] { "North", "South" }, renamed.Items!.Select(i => i.Group).Distinct().OrderBy(x => x));
+            Assert.Equal(new[] { "North", "South" }, engine.Snapshot.Options!.TeamNames);
+            Assert.Equal(2, engine.Snapshot.Options.TeamCount);
+            Assert.Equal(previous.Items!.Select(i => i.Group), engine.History().First().Items!.Select(i => i.Group));
+        }
+
+        using var reopened = _data.Open();
+        var restoredEngine = new DrawEngine(reopened);
+        var history = reopened.AllHistory();
+        Assert.Equal(previous.Items!.Select(i => i.Group), history[0].Items!.Select(i => i.Group));
+        Assert.Equal(renamed.Items!.Select(i => i.Group), history[1].Items!.Select(i => i.Group));
+        Assert.Equal(new[] { "North", "South" }, restoredEngine.Snapshot.Options!.TeamNames);
+        Assert.Equal(2, restoredEngine.Snapshot.Options.TeamCount);
+        Assert.Equal(restoredEngine.Snapshot.Options.TeamNames,
+            restoredEngine.Snapshot.Current!.Items!.Select(i => i.Group).Distinct());
+    }
+
+    [Fact]
+    public void TeamRenameRejectsInvalidNamesWithoutChangingWinner()
+    {
+        using var store = _data.Open();
+        var engine = new DrawEngine(store, new Clock(), _ => 0);
+        var draw = engine.Draw(new(0, 0, Kind: DrawKind.Teams,
+            Entries: [new DrawEntry("A"), new DrawEntry("B")], TeamCount: 2));
+        var oldGroups = draw.Items!.Select(i => i.Group).ToArray();
+        Assert.Throws<ArgumentException>(() => engine.RenameCurrentTeams(["Blue", " blue "]));
+        Assert.Throws<ArgumentException>(() => engine.RenameCurrentTeams(["only one"]));
+        Assert.Equal(oldGroups, engine.Snapshot.Current!.Items!.Select(i => i.Group));
+    }
+
+    [Fact]
+    public void TeamRenameRequiresARevealedCurrentWinnerAndNoReplay()
+    {
+        using var store = _data.Open();
+        var engine = new DrawEngine(store, new Clock(), _ => 0);
+        engine.Start(new(0, 0, Kind: DrawKind.Teams,
+            Entries: [new DrawEntry("A"), new DrawEntry("B")], TeamCount: 2));
+        Assert.True(engine.Stop());
+        Assert.Throws<InvalidOperationException>(() => engine.RenameCurrentTeams(["A", "B"]));
+        engine.MarkRevealed();
+        var id = engine.Snapshot.Current!.Id;
+        Assert.True(engine.Replay(id));
+        Assert.Throws<InvalidOperationException>(() => engine.RenameCurrentTeams(["A", "B"]));
+        engine.EndReplay();
+        Assert.Equal(new[] { "A", "B" }, engine.RenameCurrentTeams(["A", "B"]).Items!
+            .Select(i => i.Group).Distinct().OrderBy(x => x));
+    }
+
+    [Fact]
+    public void TeamRenameInRehearsalChangesPracticeOnly()
+    {
+        using var store = _data.Open();
+        var engine = new DrawEngine(store, new Clock(), _ => 0);
+        engine.EnterRehearsal();
+        engine.Draw(new(0, 0, Kind: DrawKind.Teams, Rehearsal: true,
+            Entries: [new DrawEntry("A"), new DrawEntry("B")], TeamCount: 2));
+        var renamed = engine.RenameCurrentTeams(["Practice A", "Practice B"]);
+        Assert.Equal(new[] { "Practice A", "Practice B" }, renamed.Items!.Select(i => i.Group).Distinct().OrderBy(x => x));
+        Assert.Empty(store.AllHistory());
+    }
+
+    [Fact]
+    public void LegacyWeightedResultRemainsReadableButCannotBeStarted()
+    {
+        Guid session = Guid.NewGuid();
+        Guid drawId = Guid.NewGuid();
+        using (var store = _data.Open())
+        {
+            store.BeginSession(session);
+            var result = new DrawResult(drawId, session, DateTimeOffset.UtcNow, [], false, "Перебор",
+                Kind: DrawKind.Weighted, Items: [new DrawItem("Legacy choice")]);
+            store.BeginAttempt(session, drawId);
+            store.Save(result);
+            store.MarkRevealed(drawId);
+        }
+
+        using var reopened = _data.Open();
+        var old = reopened.History(session).Single();
+        Assert.Equal(DrawKind.Weighted, old.Kind);
+        Assert.Equal("Legacy choice", old.Items!.Single().Label);
+        var engine = new DrawEngine(reopened);
+        Assert.Throws<InvalidOperationException>(() => engine.ValidateStart(new(0, 0,
+            Kind: DrawKind.Weighted, Entries: [new DrawEntry("New choice")] )));
     }
 
     [Fact]

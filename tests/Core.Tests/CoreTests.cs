@@ -178,7 +178,7 @@ public sealed class CoreTests : IDisposable
     }
 
     [Fact]
-    public void TeamsBalanceOneHundredAndWeightedDrawUsesExactRngBoundary()
+    public void TeamsBalanceOneHundredAcrossSevenNamedGroups()
     {
         using var db = _data.Open();
         var entries = Enumerable.Range(1, 100).Select(i => new DrawEntry($"P{i}")).ToArray();
@@ -187,11 +187,6 @@ public sealed class CoreTests : IDisposable
         Assert.Equal(100, teams.Items!.Count);
         Assert.Equal(7, teams.Items.Select(i => i.Group).Distinct().Count());
         Assert.InRange(teams.Items.GroupBy(i => i.Group).Max(g => g.Count()) - teams.Items.GroupBy(i => i.Group).Min(g => g.Count()), 0, 1);
-
-        teamsEngine.MarkRevealed();
-        var weighted = teamsEngine.Draw(new(0, 0, Kind: DrawKind.Weighted,
-            Entries: [new("small", Weight: 1), new("large", Weight: 2)]));
-        Assert.Equal("small", weighted.Items!.Single().Label);
     }
 
     [Fact]

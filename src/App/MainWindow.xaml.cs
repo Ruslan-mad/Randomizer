@@ -12,6 +12,9 @@ namespace Randomizer;
 
 public partial class MainWindow : Window
 {
+    private readonly List<TextBox> teamNameBoxes = [];
+    private readonly string[] teamNameValues = Enumerable.Repeat(string.Empty, 10).ToArray();
+    private bool rebuildingTeamNames;
     private readonly string dataPath;
     private readonly string preferencesPath;
     private Preferences preferences;
@@ -127,7 +130,7 @@ public partial class MainWindow : Window
     private void InitControls()
     {
         AnimationBox.ItemsSource = DrawAnimations.Numeric;
-        KindBox.ItemsSource = new[] { "Случайное число", "Несколько чисел", "Имена", "Фотографии", "Билеты", "Команды", "Призы", "Взвешенный выбор" };
+        KindBox.ItemsSource = new[] { "Случайное число", "Несколько чисел", "Имена", "Фотографии", "Билеты", "Команды", "Призы" };
         KindBox.SelectedIndex = 0;
         TeamCountBox.Text = "2";
         ModeBox.ItemsSource = new[] { "По времени", "Вручную" };
@@ -140,7 +143,7 @@ public partial class MainWindow : Window
         Search.TextChanged += (_, _) => FilterHistory();
         ScreenChoice.SelectionChanged += (_, _) => SelectScreen();
 
-        foreach (var box in new[] { FromBox, ToBox, CountBox, DurationBox, CountdownBox, DigitsBox, Nudge })
+        foreach (var box in new[] { FromBox, ToBox, CountBox, DurationBox, CountdownBox, Nudge })
             box.Changed += OptionsChanged;
         foreach (var combo in new[] { ModeBox, AnimationBox, LayoutBox })
             combo.SelectionChanged += (_, _) => OptionsChanged();
@@ -153,7 +156,7 @@ public partial class MainWindow : Window
         ManualInput.TextChanged += (_, _) => UpdateControls();
         EntriesInput.TextChanged += (_, _) => { if (!loading) { UpdateControls(); ScheduleSave(); } };
         ParticipantInput.TextChanged += (_, _) => { if (!loading) { UpdateControls(); ScheduleSave(); } };
-        TeamCountBox.Changed += OptionsChanged;
+        TeamCountBox.Changed += TeamCountChanged;
         sound.Changed += SyncSound;
         SoundBox.Click += (_, _) => sound.Enabled = SoundBox.IsChecked == true;
         VolumeSlider.ValueChanged += (_, _) => { if (!syncingSound) sound.Volume = (int)VolumeSlider.Value; };

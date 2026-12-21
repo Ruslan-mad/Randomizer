@@ -91,6 +91,8 @@ public sealed class DrawEngine
             if (options.ManualNumbers is { } numbers)
                 options = options with { ManualNumbers = Array.AsReadOnly(numbers.ToArray()) };
             if (options.Entries is { } entries) options = options with { Entries = Array.AsReadOnly(entries.Select(e => e with { }).ToArray()) };
+            if (options.TeamNames is { } teamNames)
+                options = options with { TeamNames = Array.AsReadOnly(teamNames.ToArray()) };
             if (options.Participant != null) options = options with { Participant = options.Participant.Trim() };
             var (pool, number) = Prepare(options);
             var attempt = Guid.NewGuid();
@@ -194,6 +196,44 @@ public sealed class DrawEngine
         }
     }
 
+    public DrawResult RenameCurrentTeams(IReadOnlyList<string> names)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        lock (_gate)
+        {
+            EnsureReady();
+            if (_current is not { Kind: DrawKind.Teams, Revealed: true } current || current.Items == null)
+                throw new InvalidOperationException("Нет раскрытого результата розыгрыша команд.");
+
+            var oldNames = current.Items.Select(item => item.Group ?? string.Empty)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            if (oldNames.Length is < 2 or > 10)
+                throw new InvalidOperationException("В текущем результате недопустимое число команд.");
+            var newNames = TeamNameRules.Normalize(oldNames.Length, names);
+            var map = oldNames.Select((oldName, i) => (oldName, newName: newNames[i]))
+                .ToDictionary(pair => pair.oldName, pair => pair.newName, StringComparer.Ordinal);
+            var items = Array.AsReadOnly(current.Items.Select(item =>
+                item with { Group = map[item.Group ?? string.Empty] }).ToArray());
+            var renamed = current with { Items = items };
+
+            if (current.Rehearsal)
+            {
+                int index = _practice.FindIndex(item => item.Id == current.Id);
+                if (index < 0) throw new InvalidOperationException("Результат репетиции не найден.");
+                _practice[index] = renamed;
+            }
+            else
+            {
+                _store.RenameTeams(current.Id, current.SessionId, items);
+            }
+
+            _current = renamed;
+            if (_options != null)
+                _options = _options with { TeamCount = newNames.Count, TeamNames = newNames };
+            return renamed;
+        }
+    }
+
     public void EndReplay()
     {
         lock (_gate) _replay = null;
@@ -280,11 +320,19 @@ public sealed class DrawEngine
         _options = draw == null ? null : OptionsFor(draw);
     }
 
-    private static DrawOptions OptionsFor(DrawResult draw) => new(draw.From, draw.To,
-        draw.Kind == DrawKind.Numbers ? draw.Numbers.Count : draw.Items?.Count ?? 1,
-        Digits: draw.Digits, Animation: draw.Animation, Duration: draw.Duration, Rehearsal: draw.Rehearsal,
-        Kind: draw.Kind, Entries: draw.Items?.Select(i => new DrawEntry(i.Label, i.ImagePath)).ToArray(),
-        Participant: draw.Items?.FirstOrDefault()?.Group);
+    private static DrawOptions OptionsFor(DrawResult draw)
+    {
+        var teamNames = draw.Kind == DrawKind.Teams
+            ? draw.Items?.Select(item => item.Group ?? string.Empty).Distinct(StringComparer.Ordinal).ToArray()
+            : null;
+        return new(draw.From, draw.To,
+            draw.Kind == DrawKind.Numbers ? draw.Numbers.Count : draw.Items?.Count ?? 1,
+            Digits: draw.Digits, Animation: draw.Animation, Duration: draw.Duration, Rehearsal: draw.Rehearsal,
+            Kind: draw.Kind, Entries: draw.Items?.Select(i => new DrawEntry(i.Label, i.ImagePath)).ToArray(),
+            Participant: draw.Items?.FirstOrDefault()?.Group,
+            TeamCount: teamNames?.Length ?? 2,
+            TeamNames: teamNames);
+    }
 
     private void EnsureReady()
     {
