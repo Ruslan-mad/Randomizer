@@ -37,6 +37,47 @@ public sealed record SceneDesign(StageStyle Style, StageLayer[] Layers)
     internal static readonly string[] Names = ["Минимализм", "Чёрное золото", "Неон", "Праздник"];
     internal static readonly string[] Inks = ["#03163B", "#FFE397", "#FFFFFF", "#38074F"];
 
+    internal SceneDesign WithUniqueLayerIds(StageScene scene, SceneDesign? backup = null)
+    {
+        var seen = new Dictionary<Guid, int>();
+        StageLayer[]? repaired = null;
+        for (int index = 0; index < Layers.Length; index++)
+        {
+            var layer = Layers[index];
+            if (seen.TryAdd(layer.Id, index)) continue;
+            repaired ??= (StageLayer[])Layers.Clone();
+            int firstIndex = seen[layer.Id];
+            var first = repaired[firstIndex];
+            if (scene == StageScene.Intro && first is { Kind: "Text", Name: "Заголовок" } &&
+                layer is { Kind: "Text", Name: "Заголовок" } &&
+                Layers.Count(l => l.Id == layer.Id) == 2 &&
+                !repaired.Any(l => l.Kind == "Text" && l.Name == "Подзаголовок"))
+            {
+                var defaults = BuiltIn(scene, Style.Theme).Layers;
+                var original = defaults[1] with { Id = layer.Id };
+                // The old editor wrote the changed title over the subtitle and kept the original title.
+                if (first == original || layer == original)
+                {
+                    var subtitle = defaults[0];
+                    if (backup?.Style?.Theme == Style.Theme && backup.Layers != null)
+                    {
+                        var pair = backup.Layers.Where(l => l?.Id == layer.Id).ToArray();
+                        if (pair.Length == 2 && pair.Count(l => l is { Name: "Заголовок", Kind: "Text" }) == 1 &&
+                            pair.FirstOrDefault(l => l is { Name: "Подзаголовок", Kind: "Text" }) is { } saved &&
+                            saved.Text != null && !string.IsNullOrEmpty(saved.FontFamily) && saved == saved.Contained())
+                            subtitle = saved with { Id = subtitle.Id };
+                    }
+                    repaired[firstIndex] = subtitle;
+                    repaired[index] = layer == original ? first : layer;
+                    seen[layer.Id] = index;
+                    continue;
+                }
+            }
+            repaired[index] = layer with { Id = Guid.NewGuid() };
+        }
+        return repaired == null ? this : this with { Layers = repaired };
+    }
+
     public static SceneDesign BuiltIn(StageScene scene, SceneTheme theme)
     {
         var ink = Inks[(int)theme];
@@ -50,7 +91,7 @@ public sealed record SceneDesign(StageStyle Style, StageLayer[] Layers)
         if (scene == StageScene.Intro)
         {
             return new(new(theme), [
-                title with { Name = "Подзаголовок", Text = "РОЗЫГРЫШ ПРИЗОВ", Y = 665, FontSize = 74, Tracking = 22 },
+                title with { Id = Guid.NewGuid(), Name = "Подзаголовок", Text = "РОЗЫГРЫШ ПРИЗОВ", Y = 665, FontSize = 74, Tracking = 22 },
                 title with { Text = "Зимний вечер", Y = 455, Height = 290, Width = 1600,
                     Tracking = 0, FontFamily = premium ? "Times New Roman" : titleFont, FontSize = 265 },
                 new(Guid.NewGuid(), "Логотип", "Logo", "", 960, 192, 212, 212, Color: ink, Gold: premium)

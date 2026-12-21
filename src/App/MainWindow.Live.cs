@@ -24,12 +24,28 @@ public partial class MainWindow
     private long acceptAfter;
     private int lastKindIndex;
     private bool changingKind;
+    private CancellationTokenSource? photoLoadCts;
+    private bool photoPreparing;
+    private bool photoImporting;
     private static readonly Randomizer.Core.DrawKind[] Kinds = [DrawKind.Numbers, DrawKind.Numbers, DrawKind.Names, DrawKind.Photos, DrawKind.Tickets, DrawKind.Teams, DrawKind.Prizes, DrawKind.Weighted];
     private readonly List<DrawEntry> photoEntries = [];
+    private readonly HashSet<string> unavailablePhotoPaths = new(StringComparer.OrdinalIgnoreCase);
 
     private void KindChanged(object sender, SelectionChangedEventArgs e)
     {
         if (loading || changingKind || KindBox.SelectedIndex < 0) return;
+        if (photoImporting && KindBox.SelectedIndex != lastKindIndex)
+        {
+            changingKind = true;
+            KindBox.SelectedIndex = lastKindIndex;
+            changingKind = false;
+            return;
+        }
+        if (!practice && lastKindIndex >= 0)
+        {
+            if (IsTextKind(lastKindIndex)) preferences.TextAnimation = AnimationBox.SelectedItem as string ?? preferences.TextAnimation;
+            else preferences.Animation = AnimationBox.SelectedItem as string ?? preferences.Animation;
+        }
         if (!practice && lastKindIndex >= 2 && CurrentEntryTextValid(lastKindIndex)) preferences.EntriesByKind[lastKindIndex.ToString()] = lastKindIndex == 3
             ? string.Join("\n", photoEntries.Select(x => x.Label + "\t" + x.ImagePath)) : EntriesInput.Text;
         changingKind = true;
@@ -38,15 +54,23 @@ public partial class MainWindow
         changingKind = false;
         var kind = Kinds[KindBox.SelectedIndex];
         if (state == Live.Ready) Frame.Kind = kind.ToString();
+        loading = true;
+        AnimationBox.ItemsSource = IsTextKind(KindBox.SelectedIndex) ? DrawAnimations.Text : DrawAnimations.Numeric;
+        AnimationBox.SelectedItem = IsTextKind(KindBox.SelectedIndex) ? preferences.TextAnimation : preferences.Animation;
+        if (AnimationBox.SelectedIndex < 0) AnimationBox.SelectedIndex = 0;
+        if (state == Live.Ready) Frame.Animation = (string)AnimationBox.SelectedItem;
+        loading = false;
         lastKindIndex = KindBox.SelectedIndex;
         EntriesInput.Text = preferences.EntriesByKind.TryGetValue(lastKindIndex.ToString(), out var saved) && lastKindIndex != 3 ? saved : "";
         if (lastKindIndex == 3)
         {
-            photoEntries.Clear();
-            if (preferences.EntriesByKind.TryGetValue("3", out var photoSaved))
-                foreach (var row in photoSaved.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-                { var parts = row.Split('\t', 2); if (parts.Length == 2 && ResolvePhoto(parts[1]) != null) photoEntries.Add(new DrawEntry(parts[0], parts[1])); }
-            PhotoList.ItemsSource = photoEntries.Select(x => x.Label).ToArray();
+            LoadSavedPhotoEntries();
+            _ = PreloadPhotoEntriesAsync();
+        }
+        else
+        {
+            CancelPhotoLoading();
+            _ = Frame.Photos.PreloadAsync([]);
         }
         NumberOptions.Visibility = VisibleIf(kind == DrawKind.Numbers);
         EntryOptions.Visibility = VisibleIf(kind != DrawKind.Numbers);
@@ -54,6 +78,7 @@ public partial class MainWindow
         PrizeOptions.Visibility = VisibleIf(kind == DrawKind.Prizes);
         ChoosePhotos.Visibility = VisibleIf(kind == DrawKind.Photos);
         PhotoList.Visibility = RemovePhoto.Visibility = VisibleIf(kind == DrawKind.Photos);
+        ShowPhotoNamesBox.Visibility = PhotoLoadStatus.Visibility = VisibleIf(kind == DrawKind.Photos);
         EntriesInput.Visibility = VisibleIf(kind != DrawKind.Photos);
         EntryHint.Text = kind switch
         {
@@ -68,40 +93,152 @@ public partial class MainWindow
         ScheduleSave();
     }
 
-    private void ChoosePhotoFiles(object sender, RoutedEventArgs e)
+    private static bool IsTextKind(int index) => index >= 2 && index != 3;
+
+    private void LoadSavedPhotoEntries()
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Filter = "Изображения|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp" };
-        if (dialog.ShowDialog(this) != true) return;
-        ImportPhotoFiles(dialog.FileNames);
+        photoEntries.Clear();
+        if (preferences.EntriesByKind.TryGetValue("3", out var photoSaved))
+            foreach (var row in photoSaved.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = row.Split('\t', 2);
+                if (parts.Length == 2 && parts[0].Length <= 80)
+                    photoEntries.Add(new DrawEntry(parts[0], parts[1]));
+            }
+        PhotoList.ItemsSource = null;
+        PhotoList.ItemsSource = photoEntries.Select(x => x.Label).ToArray();
     }
 
-    private void ImportPhotoFiles(IEnumerable<string> files)
+    private async Task PreloadPhotoEntriesAsync()
     {
-        var allowed = new HashSet<string>([".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"], StringComparer.OrdinalIgnoreCase);
-        foreach (var source in files)
+        photoLoadCts?.Cancel(); photoLoadCts?.Dispose();
+        var source = new CancellationTokenSource(); photoLoadCts = source;
+        var snapshot = photoEntries.ToArray();
+        photoPreparing = snapshot.Length > 0;
+        UpdateControls();
+        if (PhotoLoadStatus != null) PhotoLoadStatus.Text = snapshot.Length == 0 ? "Нет фотографий" : "Загрузка фотографий…";
+        var progress = new Progress<(int Completed, int Total)>(p =>
         {
-            if (photoEntries.Count >= 100) break;
+            if (ReferenceEquals(photoLoadCts, source) && PhotoLoadStatus != null)
+                PhotoLoadStatus.Text = $"Загружено превью: {p.Completed} из {p.Total}";
+        });
+        try
+        {
+            var failed = await Frame.Photos.PreloadAsync(snapshot.Select(x => ResolvePhoto(x.ImagePath)), source.Token, progress);
+            if (!ReferenceEquals(photoLoadCts, source) || source.IsCancellationRequested) return;
+            unavailablePhotoPaths.Clear();
+            var failedSet = failed.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var skipped = snapshot.Where(x => x.ImagePath == null || ResolvePhoto(x.ImagePath) is not { } path || failedSet.Contains(path)).ToArray();
+            foreach (var item in skipped) if (item.ImagePath != null) unavailablePhotoPaths.Add(item.ImagePath);
+            if (skipped.Length > 0)
+            {
+                if (PhotoLoadStatus != null) PhotoLoadStatus.Text = $"Ошибка: {skipped.Length} фото. Удалите или исправьте: " + string.Join(", ", skipped.Select(x => x.Label));
+                Report($"Не удалось загрузить фото. Они остались в списке: {SkippedNames(skipped.Select(x => x.Label), skipped.Length)}");
+            }
+            else
+            {
+                unavailablePhotoPaths.Clear();
+                if (PhotoLoadStatus != null) PhotoLoadStatus.Text = $"Готово: {photoEntries.Count} фото";
+            }
+            UpdateControls();
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(photoLoadCts, source))
+            {
+                photoPreparing = false;
+                photoLoadCts.Dispose(); photoLoadCts = null;
+                UpdateControls();
+            }
+        }
+    }
+
+    private void CancelPhotoLoading()
+    {
+        photoLoadCts?.Cancel();
+        photoLoadCts?.Dispose();
+        photoLoadCts = null;
+        photoPreparing = false;
+        if (!closing) UpdateControls();
+    }
+
+    private async void ChoosePhotoFiles(object sender, RoutedEventArgs e)
+    {
+        if (photoImporting || closing) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Filter = "Изображения|*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.tif;*.tiff;*.webp;*.heic;*.heif" };
+        if (dialog.ShowDialog(this) != true) return;
+        await ImportPhotoFiles(dialog.FileNames);
+    }
+
+    private async Task ImportPhotoFiles(IEnumerable<string> files)
+    {
+        var allowed = new HashSet<string>([".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff", ".heic", ".heif"], StringComparer.OrdinalIgnoreCase);
+        var sources = files.ToArray();
+        var skipped = new List<string>();
+        var duplicates = new List<string>();
+        var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        photoImporting = true;
+        photoPreparing = true;
+        UpdateControls();
+        for (int i = 0; i < sources.Length; i++)
+        {
+            if (KindBox.SelectedIndex != 3 || closing) break;
+            var source = sources[i];
+            if (photoEntries.Count >= 100)
+            { skipped.AddRange(sources.Skip(i).Select(source => Path.GetFileName(source) ?? source)); break; }
+            if (PhotoLoadStatus != null) PhotoLoadStatus.Text = $"Импорт {i + 1} из {sources.Length}…";
             try
             {
-                var folder = Path.Combine(dataPath, "Photos"); Directory.CreateDirectory(folder);
-                var extension = Path.GetExtension(source);
-                if (!allowed.Contains(extension)) continue;
-                var decoder = BitmapDecoder.Create(new Uri(Path.GetFullPath(source)), BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                if (decoder.Frames.Count == 0) continue;
-                using var input = File.OpenRead(source);
-                var hash = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
-                if (photoEntries.Any(x => x.ImagePath?.Contains(hash + extension, StringComparison.OrdinalIgnoreCase) == true)) continue;
-                var name = hash + extension.ToLowerInvariant();
-                var destination = Path.Combine(folder, name);
-                if (!File.Exists(destination)) File.Copy(source, destination);
-                var label = Path.GetFileNameWithoutExtension(source);
-                if (label.Length > 80) label = label[..80];
-                photoEntries.Add(new DrawEntry(label, Path.Combine("Photos", name)));
+                var extension = Path.GetExtension(source).ToLowerInvariant();
+                if (!allowed.Contains(extension)) { skipped.Add(Path.GetFileName(source)); continue; }
+                var entry = await Task.Run(() => ImportOnePhoto(source, extension));
+                if (KindBox.SelectedIndex != 3 || closing) break;
+                if (!photoEntries.Any(x => string.Equals(x.ImagePath, entry.ImagePath, StringComparison.OrdinalIgnoreCase)))
+                { photoEntries.Add(entry); if (entry.ImagePath != null) added.Add(entry.ImagePath); }
+                else duplicates.Add(Path.GetFileName(source));
             }
-            catch (Exception ex) { Report($"Пропущен файл {Path.GetFileName(source)}. {ex.Message}"); }
+            catch (Exception ex) { skipped.Add(Path.GetFileName(source)); Report($"Пропущен файл {Path.GetFileName(source)}. {ex.Message}"); }
         }
+        if (closing) { photoImporting = false; photoPreparing = false; return; }
         PhotoList.ItemsSource = null; PhotoList.ItemsSource = photoEntries.Select(x => x.Label).ToArray();
-        UpdateControls(); ScheduleSave();
+        ScheduleSave();
+        await PreloadPhotoEntriesAsync();
+        var rejected = photoEntries.Where(x => x.ImagePath != null && added.Contains(x.ImagePath) && unavailablePhotoPaths.Contains(x.ImagePath)).ToArray();
+        if (rejected.Length > 0)
+        {
+            photoEntries.RemoveAll(x => rejected.Contains(x));
+            foreach (var item in rejected) if (item.ImagePath != null) unavailablePhotoPaths.Remove(item.ImagePath);
+            PhotoList.ItemsSource = null; PhotoList.ItemsSource = photoEntries.Select(x => x.Label).ToArray();
+            ScheduleSave();
+            await PreloadPhotoEntriesAsync();
+            skipped.AddRange(rejected.Select(x => x.Label));
+        }
+        photoImporting = false;
+        photoPreparing = false;
+        UpdateControls();
+        if (duplicates.Count > 0) skipped.AddRange(duplicates.Select(x => $"дубликат {x}"));
+        if (skipped.Count > 0) Report($"Пропущено файлов — {skipped.Count}. {SkippedNames(skipped, skipped.Count)}");
+    }
+
+    private static string SkippedNames(IEnumerable<string> names, int count)
+    {
+        var first = names.Take(3).ToArray();
+        var rest = Math.Max(0, count - first.Length);
+        return string.Join(", ", first) + (rest > 0 ? $" и ещё {rest}" : "");
+    }
+
+    private DrawEntry ImportOnePhoto(string source, string extension)
+    {
+        var folder = Path.Combine(dataPath, "Photos"); Directory.CreateDirectory(folder);
+        using var input = File.OpenRead(source);
+        var hash = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
+        var name = hash + extension;
+        var destination = Path.Combine(folder, name);
+        if (!File.Exists(destination)) File.Copy(source, destination);
+        var label = Path.GetFileNameWithoutExtension(source);
+        if (label.Length > 80) label = label[..80];
+        return new DrawEntry(label, Path.Combine("Photos", name));
     }
 
     private bool CurrentEntryTextValid(int index)
@@ -119,14 +256,17 @@ public partial class MainWindow
 
     private void RemoveSelectedPhoto(object sender, RoutedEventArgs e)
     {
+        if (photoImporting || closing) return;
         var index = PhotoList.SelectedIndex;
         if (index < 0 || index >= photoEntries.Count) return;
         photoEntries.RemoveAt(index); PhotoList.ItemsSource = null; PhotoList.ItemsSource = photoEntries.Select(x => x.Label).ToArray();
+        unavailablePhotoPaths.Clear();
+        _ = PreloadPhotoEntriesAsync();
         UpdateControls(); ScheduleSave();
     }
 
     private bool CanEdit => state is Live.Ready or Live.Winner;
-    private bool CanStart => CanEdit && !Frame.Blackout && Problem.Visibility != Visibility.Visible;
+    private bool CanStart => CanEdit && (KindBox.SelectedIndex != 3 || !photoPreparing && !photoImporting) && !Frame.Blackout && Problem.Visibility != Visibility.Visible;
     private bool CanRun => CanStart || state is Live.Running or Live.Countdown or Live.SaveFailed or Live.Replay ||
         (!Frame.Blackout && state is Live.Pending or Live.MarkFailed);
 
@@ -218,6 +358,8 @@ public partial class MainWindow
         {
             try { engine.ValidateStart(ReadOptions()); }
             catch (Exception ex) { reason = ex.Message; }
+            if (reason == null && KindBox.SelectedIndex == 3 && !PhotoSetReady())
+                reason = photoPreparing ? "Загружаются фото. Дождитесь окончания подготовки." : "Подготовьте все фото или удалите недоступные из списка.";
         }
         else if (state == Live.SaveFailed) reason = engine.Snapshot.Error;
         else if (state == Live.MarkFailed) reason = "Результат сохранён. Не удалось записать факт показа. Повторите запись.";
@@ -226,6 +368,9 @@ public partial class MainWindow
         Problem.Text = reason;
         Problem.Visibility = VisibleIf(reason != null);
     }
+
+    private bool PhotoSetReady() => photoEntries.Count is >= 1 and <= 100 && photoEntries.All(x =>
+        x.ImagePath != null && !unavailablePhotoPaths.Contains(x.ImagePath) && Frame.Photos.GetPreview(ResolvePhoto(x.ImagePath)) != null);
 
     private void ShowAwayStatus()
     {
@@ -247,7 +392,7 @@ public partial class MainWindow
         var accent = ColorOf("AccentBrush");
         var amber = ColorOf("AmberBrush");
         var ink = ColorOf("Ink");
-        Controls.IsEnabled = RehearsalBox.IsEnabled = TestPane.IsEnabled = editable;
+        Controls.IsEnabled = RehearsalBox.IsEnabled = TestPane.IsEnabled = editable && !photoImporting;
         Controls.Opacity = editable ? 1 : .63;
         TestFlag.Visibility = TestPane.Visibility = VisibleIf(practice);
         RecentPane.Visibility = VisibleIf(!practice);
@@ -272,7 +417,7 @@ public partial class MainWindow
         EntriesInput.IsEnabled = editable;
         ParticipantInput.IsEnabled = editable;
         TeamCountBox.IsEnabled = editable;
-        ChoosePhotos.IsEnabled = editable;
+        ChoosePhotos.IsEnabled = RemovePhoto.IsEnabled = editable && !photoImporting;
         ProgressRow.Visibility = VisibleIf(running && options?.Mode == DrawMode.Timed);
         if (!active) TimeLeft.Text = "";
         IntroButton.IsEnabled = editable || state == Live.Replay || active || state == Live.Revealing;
@@ -320,7 +465,7 @@ public partial class MainWindow
 
     private void RunCommand(object sender, RoutedEventArgs e)
     {
-        if (closing || Environment.TickCount64 < acceptAfter || !CanRun) return;
+        if (closing || !(state == Live.Replay && Frame.SessionSummary) && Environment.TickCount64 < acceptAfter || !CanRun) return;
         acceptAfter = Environment.TickCount64 + 90;
         Shell.Focus();
         try
@@ -361,6 +506,8 @@ public partial class MainWindow
     private void BeginDraw()
     {
         options = ReadOptions();
+        if (options.Kind == DrawKind.Photos && !PhotoSetReady())
+            throw new ArgumentException("Дождитесь загрузки всех фото или удалите недоступные из списка.");
         engine.ValidateStart(options);
         if (!SavePreferences() || !appearance.Flush())
         {

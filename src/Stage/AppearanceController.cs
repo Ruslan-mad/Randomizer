@@ -26,7 +26,7 @@ public sealed class AppearanceController : IDisposable
     private readonly List<SceneTemplate> _templates = [];
     private readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private bool _dirty, _disposed;
-    private bool _preserveOriginal;
+    private bool _preserveOriginal, _keepMigrationBackup;
     private Settings? _backup;
     public bool RecoveryAvailable => _backup != null;
     private int _step = 1;
@@ -75,7 +75,7 @@ public sealed class AppearanceController : IDisposable
         }
         history.Gesture = gesture;
         history.Redo.Clear();
-        Replace(scene, design);
+        Replace(scene, design.WithUniqueLayerIds(scene));
     }
 
     public void SetLayer(StageScene scene, StageLayer layer, object? gesture = null)
@@ -119,7 +119,7 @@ public sealed class AppearanceController : IDisposable
 
     public void SaveTemplate(StageScene scene, string name, SceneTemplate? source = null)
     {
-        _templates.Add(new(Guid.NewGuid(), name.Trim(), scene, source?.Design ?? Design(scene)));
+        _templates.Add(new(Guid.NewGuid(), name.Trim(), scene, source?.Design.WithUniqueLayerIds(scene) ?? Design(scene)));
         ScheduleSave();
     }
 
@@ -128,7 +128,7 @@ public sealed class AppearanceController : IDisposable
         var index = _templates.FindIndex(t => t.Id == template.Id);
         if (index < 0) return;
         if (name == null) _templates.RemoveAt(index);
-        else _templates[index] = template with { Name = name.Trim() };
+        else _templates[index] = template with { Name = name.Trim(), Design = template.Design.WithUniqueLayerIds(template.Scene) };
         ScheduleSave();
     }
 
@@ -296,9 +296,9 @@ public sealed class AppearanceController : IDisposable
                 Design(StageScene.Draw), Design(StageScene.Intro), _templates, _step)));
             if (File.Exists(path))
             {
-                var previous = _preserveOriginal ? path + "." + Guid.NewGuid().ToString("N") + ".corrupt" : path + ".bak";
+                var previous = _preserveOriginal ? path + "." + Guid.NewGuid().ToString("N") + ".corrupt" : _keepMigrationBackup ? null : path + ".bak";
                 File.Replace(path + ".tmp", path, previous);
-                _preserveOriginal = false;
+                _preserveOriginal = _keepMigrationBackup = false;
             }
             else { File.Move(path + ".tmp", path); File.Copy(path, path + ".bak", true); }
             _dirty = false;
@@ -326,7 +326,20 @@ public sealed class AppearanceController : IDisposable
                 if (s.Draw.Layers.Count(l => l.Kind == "Number") != 1) throw new InvalidDataException();
                 ValidateImages(s.Draw);
                 ValidateImages(s.Intro);
-                if (path == SettingsPath) ApplySettings(s);
+                if (path == SettingsPath)
+                {
+                    Settings? prior = null;
+                    string backupPath = path + ".bak";
+                    bool duplicateIntro = s.Intro.Layers.GroupBy(l => l.Id).Any(g => g.Count() > 1) ||
+                        s.Templates.Any(t => t.Scene == StageScene.Intro && t.Design.Layers.GroupBy(l => l.Id).Any(g => g.Count() > 1));
+                    if (duplicateIntro && File.Exists(backupPath))
+                    {
+                        try { prior = JsonSerializer.Deserialize<Settings>(File.ReadAllText(backupPath)); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+                    }
+                    ApplySettings(s, prior);
+                    _keepMigrationBackup = _dirty && File.Exists(backupPath);
+                }
                 else _backup = s;
                 return;
             }
@@ -338,12 +351,19 @@ public sealed class AppearanceController : IDisposable
         }
     }
 
-    private void ApplySettings(Settings s)
+    private void ApplySettings(Settings s, Settings? prior = null)
     {
-        _designs[StageScene.Draw] = s.Draw;
-        _designs[StageScene.Intro] = s.Intro;
+        _designs[StageScene.Draw] = s.Draw.WithUniqueLayerIds(StageScene.Draw);
+        _designs[StageScene.Intro] = s.Intro.WithUniqueLayerIds(StageScene.Intro, prior?.Intro);
+        _dirty |= _designs[StageScene.Draw] != s.Draw || _designs[StageScene.Intro] != s.Intro;
         _templates.Clear();
-        _templates.AddRange(s.Templates);
+        foreach (var template in s.Templates)
+        {
+            var matches = prior?.Templates?.Where(t => t != null && t.Id == template.Id && t.Scene == template.Scene).Take(2).ToArray();
+            var design = template.Design.WithUniqueLayerIds(template.Scene, matches is { Length: 1 } ? matches[0].Design : null);
+            _dirty |= design != template.Design;
+            _templates.Add(design == template.Design ? template : template with { Design = design });
+        }
         _step = Math.Clamp(s.NudgeStep, 1, 100);
     }
 

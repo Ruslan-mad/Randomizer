@@ -45,6 +45,8 @@ public partial class MainWindow
         Frame.Digits = p.Digits;
         Frame.Count = p.Count;
         Frame.Animation = p.Animation;
+        ShowPhotoNamesBox.IsChecked = p.ShowPhotoNames;
+        Frame.ShowPhotoNames = p.ShowPhotoNames;
         loading = false;
         lastKindIndex = -1;
         KindChanged(KindBox, null!);
@@ -72,6 +74,7 @@ public partial class MainWindow
             }
         }
         if (Celebrate.IsChecked != true) Frame.Celebration = false;
+        Frame.ShowPhotoNames = ShowPhotoNamesBox.IsChecked == true;
         UpdateOutputOptions();
         UpdateControls();
         ScheduleSave();
@@ -97,6 +100,8 @@ public partial class MainWindow
         p.HideCursor = HidePointer.IsChecked == true;
         p.PreventSleep = StayAwake.IsChecked == true;
         p.Celebrate = Celebrate.IsChecked == true;
+        p.ShowPhotoNames = ShowPhotoNamesBox.IsChecked == true;
+        Frame.ShowPhotoNames = p.ShowPhotoNames;
         if (!practice)
         {
             var selectedKind = Math.Clamp(KindBox.SelectedIndex, 0, 7);
@@ -126,7 +131,8 @@ public partial class MainWindow
         p.Countdown = UseCountdown.IsChecked == true;
         p.Timed = ModeBox.SelectedIndex == 0;
         p.NoRepeats = NoRepeatsBox.IsChecked == true;
-        p.Animation = (string)AnimationBox.SelectedItem;
+        if (IsTextKind(KindBox.SelectedIndex)) p.TextAnimation = (string)AnimationBox.SelectedItem;
+        else p.Animation = (string)AnimationBox.SelectedItem;
         p.Grid = LayoutBox.SelectedIndex == 1;
         return valid;
     }

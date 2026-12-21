@@ -68,7 +68,7 @@ public sealed partial class SceneControl : FrameworkElement
     private void Changed(object? s, EventArgs e) => Refresh();
 
     private const double SettleSeconds = .22;
-    private static double WinnerDuration(SceneFrame f) => f.SessionSummary ? 0 : f.Celebration ? 3 : f.Settling && f.Kind == "Numbers" ? SettleSeconds : 0;
+    private static double WinnerDuration(SceneFrame f) => f.SessionSummary ? 0 : f.Celebration ? 3 : f.Settling && f.Kind != "Photos" ? SettleSeconds : 0;
 
     private void Refresh()
     {

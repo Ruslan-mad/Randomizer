@@ -21,14 +21,27 @@ public sealed partial class SceneControl
         bool running = f.Phase == ScenePhase.Running;
         var items = running ? f.Candidates : f.Results;
         if (items.Count == 0) return false;
+        if (running && f.Kind != "Photos")
+        {
+            DrawTextSelection(dc, layer, ink, items, f.Animation, f.Seconds);
+            return false;
+        }
+        bool settle = !running && f.Kind != "Photos" && f.Settling && !f.SessionSummary && f.Seconds < SettleSeconds;
+        if (settle)
+        {
+            double remaining = Math.Pow(1 - f.Seconds / SettleSeconds, 2);
+            dc.PushTransform(new TranslateTransform(0, area.Height * .055 * remaining));
+        }
         if (!running && f.Kind == "Teams")
         {
             DrawTeams(dc, layer, items, ink);
+            if (settle) dc.Pop();
             return true;
         }
 
         int count = running ? 1 : items.Count;
         int cols = Math.Min(count, Math.Max(1, (int)Math.Ceiling(Math.Sqrt(count * area.Width / area.Height / 2.5))));
+        if (f.SessionSummary && f.Kind != "Photos") cols = Math.Min(2, count);
         int rows = (count + cols - 1) / cols;
         bool ready = true;
         double step = f.Seconds * 6;
@@ -39,7 +52,7 @@ public sealed partial class SceneControl
             int inRow = Math.Min(cols, count - i / cols * cols);
             double w = area.Width / cols, h = area.Height / rows;
             var cell = new Rect(area.X + ((cols - inRow) * .5 + i % cols) * w, area.Y + i / cols * h, w, h);
-            cell.Inflate(-w * .025, -h * .025);
+            cell.Inflate(-w * (f.SessionSummary ? .07 : .025), -h * .025);
             dc.PushClip(new RectangleGeometry(cell));
             var item = items[running ? index : i];
             if (running && f.Animation == "Барабаны")
@@ -49,7 +62,7 @@ public sealed partial class SceneControl
                 for (int n = -1; n <= 2; n++)
                 {
                     reel.Y = cell.Y + (cell.Height - reel.Height) / 2 + (n - fraction) * reel.Height;
-                    DrawItem(dc, items[(index + n + items.Count) % items.Count], reel, layer, ink, f.Kind, count);
+                    DrawItem(dc, items[(index + n + items.Count) % items.Count], reel, layer, ink, f, count);
                 }
                 dc.Pop();
             }
@@ -64,11 +77,12 @@ public sealed partial class SceneControl
                     if (length > 0 && char.IsHighSurrogate(item.Label[length - 1])) length--;
                     item = item with { Label = item.Label[..length] + "▌" };
                 }
-                ready &= DrawItem(dc, item, cell, layer, ink, f.Kind, count);
+                ready &= DrawItem(dc, item, cell, layer, ink, f, count);
                 if (flip) dc.Pop();
             }
             dc.Pop();
         }
+        if (settle) dc.Pop();
         return !running && ready;
     }
 
@@ -105,18 +119,28 @@ public sealed partial class SceneControl
         }
     }
 
-    private static bool DrawItem(DrawingContext dc, SceneItem item, Rect area, StageLayer layer, Brush ink, string kind, int count)
+    private static bool DrawItem(DrawingContext dc, SceneItem item, Rect area, StageLayer layer, Brush ink, SceneFrame f, int count)
     {
         bool ready = true;
+        string kind = f.Kind;
         if (kind == "Photos")
         {
-            var photo = GetPhoto(item.ImagePath, count == 1 ? 960 : count <= 10 ? 480 : 192, out ready);
+            BitmapSource? photo = f.Phase == ScenePhase.Running ? null
+                : GetPhoto(item.ImagePath, count == 1 ? 960 : count <= 10 ? 480 : 192, out ready);
+            photo ??= f.Photos.GetPreview(item.ImagePath);
             if (photo != null)
             {
-                double scale = Math.Min(area.Width / photo.PixelWidth, area.Height * .76 / photo.PixelHeight);
+                double height = area.Height * (f.ShowPhotoNames ? .76 : 1);
+                double scale = Math.Min(area.Width / photo.PixelWidth, height / photo.PixelHeight);
                 double w = photo.PixelWidth * scale, h = photo.PixelHeight * scale;
-                dc.DrawImage(photo, new(area.X + (area.Width - w) / 2, area.Y + (area.Height * .76 - h) / 2, w, h));
+                dc.DrawImage(photo, new(area.X + (area.Width - w) / 2, area.Y + (height - h) / 2, w, h));
+                if (!f.ShowPhotoNames) return ready;
                 area = new(area.X, area.Y + area.Height * .78, area.Width, area.Height * .22);
+            }
+            else if (!f.ShowPhotoNames)
+            {
+                ModeText(dc, "Фото недоступно", area, layer, ink, area.Height * .14);
+                return ready;
             }
         }
         if (kind == "Prizes" && !string.IsNullOrWhiteSpace(item.Group))
@@ -130,10 +154,16 @@ public sealed partial class SceneControl
 
     private static void ModeText(DrawingContext dc, string label, Rect area, StageLayer layer, Brush ink, double desired, bool preferSingleLine = true)
     {
+        var text = FitText(label, area, layer, ink, desired, preferSingleLine);
+        dc.DrawText(text, new(area.X, area.Y + (area.Height - text.Height) / 2));
+    }
+
+    private static FormattedText FitText(string label, Rect area, StageLayer layer, Brush ink, double desired, bool preferSingleLine)
+    {
         var family = layer.FontFamily switch { SceneDesign.GoldFont => "Georgia", SceneDesign.NeonFont => "Segoe UI", _ => layer.FontFamily };
         var font = new Typeface(new FontFamily(family), layer.Italic ? FontStyles.Italic : FontStyles.Normal,
             layer.Bold ? FontWeights.Bold : FontWeights.SemiBold, FontStretches.Normal);
-        double size = Math.Clamp(desired * layer.FontSize / 770, 1, 1200);
+        double size = Math.Clamp(Math.Min(desired, layer.FontSize * .8), 1, 1200);
         string longest = preferSingleLine && label.Length <= 32 ? label : label.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).MaxBy(word => word.Length) ?? "";
         var measure = new FormattedText(longest, CultureInfo.GetCultureInfo("ru-RU"), FlowDirection.LeftToRight, font, size, ink, 1);
         size = Math.Max(1, size * Math.Min(1, area.Width * .985 / Math.Max(1, measure.Width)));
@@ -144,7 +174,7 @@ public sealed partial class SceneControl
             size = Math.Max(1, size * .88);
             text.SetFontSize(size);
         }
-        dc.DrawText(text, new(area.X, area.Y + (area.Height - text.Height) / 2));
+        return text;
     }
 
     private static long photoBytes;
@@ -179,7 +209,8 @@ public sealed partial class SceneControl
                 bitmap.Freeze();
                 image = bitmap;
             }
-            catch (Exception) { /* An unreadable photo falls back to its caption. */ }
+            // A codec failure must still clear the pending entry and notify both screens.
+            catch (Exception) { image = null; }
             lock (PhotoGate)
             {
                 PhotoPending.Remove(key);

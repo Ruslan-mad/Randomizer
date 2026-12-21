@@ -101,6 +101,11 @@ public partial class MainWindow : Window
         SystemEvents.PowerModeChanged += PowerChanged;
         LocationChanged += PositionChanged;
         RefreshScreens();
+        if (KindBox.SelectedIndex != 3)
+        {
+            LoadSavedPhotoEntries();
+            _ = PreloadPhotoEntriesAsync();
+        }
         if (preferences.AutoOpen && SelectedScreen is { } display && display.Handle != ConsoleMonitor &&
             (preferences.Screen == null || display.Id == preferences.Screen))
             OpenScreen(display);
@@ -121,7 +126,7 @@ public partial class MainWindow : Window
 
     private void InitControls()
     {
-        AnimationBox.ItemsSource = new[] { "Перебор", "Барабаны", "По разрядам", "Перекидное табло" };
+        AnimationBox.ItemsSource = DrawAnimations.Numeric;
         KindBox.ItemsSource = new[] { "Случайное число", "Несколько чисел", "Имена", "Фотографии", "Билеты", "Команды", "Призы", "Взвешенный выбор" };
         KindBox.SelectedIndex = 0;
         TeamCountBox.Text = "2";
@@ -140,7 +145,7 @@ public partial class MainWindow : Window
         foreach (var combo in new[] { ModeBox, AnimationBox, LayoutBox })
             combo.SelectionChanged += (_, _) => OptionsChanged();
         foreach (var check in new[] { NoRepeatsBox, UseCountdown, RestoreLast, OpenOnLaunch, IntroOnOpen,
-            HidePointer, StayAwake, Celebrate, ManualOverride })
+            HidePointer, StayAwake, Celebrate, ManualOverride, ShowPhotoNamesBox })
         {
             check.Checked += (_, _) => OptionsChanged();
             check.Unchecked += (_, _) => OptionsChanged();
@@ -276,6 +281,7 @@ public partial class MainWindow : Window
         SystemEvents.PowerModeChanged -= PowerChanged;
         LocationChanged -= PositionChanged;
         pulse.Stop();
+        CancelPhotoLoading();
         screenDelay.Stop();
         CloseScreen();
         sound.Dispose();

@@ -49,6 +49,13 @@ internal static partial class Program
         Check(Field<ComboBox>("KindBox").SelectedIndex == 1 && Field<NumberField>("CountBox").Value == 3,
             "После репетиции восстановлены боевой режим и число результатов.");
         Field<ComboBox>("KindBox").SelectedIndex = 2;
+        Field<ComboBox>("AnimationBox").SelectedItem = "Волна";
+        Field<ComboBox>("KindBox").SelectedIndex = 1;
+        Field<ComboBox>("AnimationBox").SelectedItem = "Перебор";
+        Field<ComboBox>("KindBox").SelectedIndex = 2;
+        Check(Field<ComboBox>("AnimationBox").SelectedItem as string == "Волна", "Эффекты текста и чисел хранятся отдельно при переключении.");
+        Pump(350);
+        Field<ComboBox>("KindBox").SelectedIndex = 2;
         Field<TextBox>("EntriesInput").Text = "Имя для очистки";
         Pump(350);
         Field<TextBox>("EntriesInput").Text = "";
@@ -60,7 +67,7 @@ internal static partial class Program
         Capture("mode-empty-list");
     }
 
-    private static void CheckPhotoRestart(string folder)
+    private static async Task CheckPhotoRestart(string folder)
     {
         var image = new RenderTargetBitmap(12, 12, 96, 96, PixelFormats.Pbgra32);
         var visual = new DrawingVisual();
@@ -68,15 +75,23 @@ internal static partial class Program
         image.Render(visual);
         var source = Path.Combine(Path.GetDirectoryName(folder)!, "Синтетическое фото.png");
         using (var stream = File.Create(source)) { var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image)); encoder.Save(stream); }
+        var broken = Path.Combine(Path.GetDirectoryName(folder)!, "Испорченный файл.jpg");
+        File.WriteAllText(broken, "not an image");
         Open(folder);
         Field<ComboBox>("KindBox").SelectedIndex = 3;
         var import = typeof(MainWindow).GetMethod("ImportPhotoFiles", BindingFlags.Instance | BindingFlags.NonPublic)
             ?? throw new InvalidOperationException("Не найден импорт фото.");
-        import.Invoke(window, [new[] { source }]);
-        Check(Field<ListBox>("PhotoList").Items.Count == 1, "UI добавил синтетическое фото в локальный список.");
+        var importing = (Task)import.Invoke(window, [new[] { source, source, broken }])!;
+        Check(!Field<Button>("StartButton").IsEnabled, "Старт заблокирован на время смешанного импорта фото.");
+        await importing;
+        Check(Field<ListBox>("PhotoList").Items.Count == 1 && Field<Button>("StartButton").IsEnabled,
+            "Дубликат и битый файл пропущены; валидное фото готово к запуску.");
+        Check(Field<TextBlock>("NoticeText").Text.Contains("Пропущено", StringComparison.Ordinal), "Пульт сообщил о пропущенных файлах.");
         Capture("mode-photos");
         Field<ComboBox>("ModeBox").SelectedIndex = 1;
         Field<CheckBox>("UseCountdown").IsChecked = false;
+        Field<CheckBox>("ShowPhotoNamesBox").IsChecked = false;
+        Check(!Frame.ShowPhotoNames, "Подписи фото отключены в настройке пульта.");
         Click("StartButton"); Pump(120); Click("StartButton");
         Until(() => Field<Button>("ReplayLast").IsEnabled, "Фото показано на сцене.");
         Check(Frame.Results.Single().ImagePath is { } p && File.Exists(p), "Победившее фото имеет абсолютный локальный путь.");
@@ -86,6 +101,8 @@ internal static partial class Program
         Open(copy);
         Check(Frame.Results.Single().ImagePath is { } restored && restored.StartsWith(Path.Combine(copy, "Photos"), StringComparison.OrdinalIgnoreCase) && File.Exists(restored),
             "После перемещения Data фото восстановилось из относительного пути.");
+        Check(!Frame.ShowPhotoNames && Field<CheckBox>("ShowPhotoNamesBox").IsChecked == false,
+            "После переноса Data сохранено отключение подписей фото.");
         Field<ListBox>("PhotoList").SelectedIndex = 0;
         Click("RemovePhoto"); Pump(350);
         Field<ComboBox>("KindBox").SelectedIndex = 1;

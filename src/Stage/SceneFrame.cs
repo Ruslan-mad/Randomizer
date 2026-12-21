@@ -24,6 +24,7 @@ public sealed class SceneFrame : INotifyPropertyChanged
     private int _countdown;
     private double _progress;
     private bool _showIntro;
+    private bool _showPhotoNames = true;
     private bool _blackout;
     private bool _sessionSummary;
     internal bool Settling { get; private set; }
@@ -34,6 +35,8 @@ public sealed class SceneFrame : INotifyPropertyChanged
     public string Kind { get => _kind; set => Set(ref _kind, value ?? "Numbers"); }
     public IReadOnlyList<SceneItem> Candidates { get => _candidates; set => Set(ref _candidates, value ?? []); }
     public IReadOnlyList<SceneItem> Results { get => _results; set => Set(ref _results, value ?? []); }
+    public PhotoPreloader Photos { get; } = new();
+    public bool ShowPhotoNames { get => _showPhotoNames; set => Set(ref _showPhotoNames, value); }
     public ObservableCollection<int> Numbers { get; } = [];
     internal readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
     internal double Seconds { get; set; }

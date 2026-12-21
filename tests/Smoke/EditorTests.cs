@@ -16,6 +16,8 @@ internal static partial class Program
             b.Content is string text && text.Trim().EndsWith(caption, StringComparison.Ordinal)));
         void Icon(string tip) => Click(Descendants<Button>(editor).Single(b => b.ToolTip as string == tip));
         Press("Заставка");
+        Press("Заголовок");
+        Check(c.Design(StageScene.Intro) == intro, "Выбор заголовка заставки сохраняет подзаголовок.");
         Capture("12-intro-editor");
         Check(!Frame.ShowIntro, "Выбор заставки в редакторе не меняет эфир.");
         Press("Розыгрыш");
@@ -60,6 +62,7 @@ internal static partial class Program
         Check(c.Design(StageScene.Draw) == draw && c.Design(StageScene.Intro) == intro &&
               Frame.Numbers.Count == 0, "Редактор вернул обе сцены без запуска тиража.");
         CheckAppearanceRecovery(c.DataPath);
+        CheckLegacyLayerIds(c.DataPath);
     }
 
     private static void CheckAppearanceRecovery(string root)

@@ -21,7 +21,9 @@ internal sealed class NumberPool
             throw new ArgumentException("Укажите от 1 до 100 номеров в тираже.");
         if (options.Digits is < 1 or > 9)
             throw new ArgumentException("Укажите от 1 до 9 разрядов.");
-        if (options.Animation is not ("Перебор" or "Барабаны" or "По разрядам" or "Перекидное табло"))
+        bool numericAnimation = DrawAnimations.Numeric.Contains(options.Animation, StringComparer.Ordinal);
+        bool textAnimation = DrawAnimations.Text.Contains(options.Animation, StringComparer.Ordinal);
+        if (options.Kind == DrawKind.Numbers ? !numericAnimation : !(numericAnimation || textAnimation))
             throw new ArgumentException("Выберите анимацию розыгрыша.");
         if (!Enum.IsDefined(options.Mode))
             throw new ArgumentException("Выберите режим розыгрыша.");

@@ -32,6 +32,19 @@ public sealed class CoreTests : IDisposable
         Assert.Equal("0", result.Format(0));
     }
 
+    [Fact]
+    public void TextAnimationListIsExactAndOldTextAnimationsRemainValid()
+    {
+        Assert.Equal(new[] { "Лента имён", "Наплыв", "Печатная машинка", "Волна" }, DrawAnimations.Text);
+        Assert.Equal(new[] { "Перебор", "Барабаны", "По разрядам", "Перекидное табло" }, DrawAnimations.Numeric);
+        using var store = _data.Open();
+        var engine = new DrawEngine(store);
+        foreach (var animation in DrawAnimations.Text.Concat(DrawAnimations.Numeric))
+            engine.ValidateStart(new(0, 0, Kind: DrawKind.Names,
+                Entries: [new DrawEntry("Имя")], Animation: animation));
+        Assert.Throws<ArgumentException>(() => engine.ValidateStart(new(0, 1, Animation: "Волна")));
+    }
+
     [Theory]
     [InlineData(-1, 0, 1, 1)]
     [InlineData(0, 1000000000, 1, 1)]

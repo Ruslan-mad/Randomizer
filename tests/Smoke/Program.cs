@@ -51,13 +51,20 @@ internal static partial class Program
                 Check(history.Count == 1 && history[0].Revealed && history[0].Numbers.SequenceEqual(expected),
                     "В реальной истории сохранён только один боевой тираж.");
             }
-            CheckPhotoRestart(Path.Combine(root.FullName, "PhotoData"));
+            var photoCheck = CheckPhotoRestart(Path.Combine(root.FullName, "PhotoData"));
+            Until(() => photoCheck.IsCompleted, "Проверка фото завершилась.", 15000);
+            photoCheck.GetAwaiter().GetResult();
             CheckIntroOnOpen(root.FullName);
             var relocated = Path.Combine(root.FullName, "Проверка переноса", "Data");
             CopyData(data, relocated);
             Open(relocated);
             Check(Frame.Numbers.SequenceEqual(expected) && Frame.Phase == ScenePhase.Winner,
                 "Перезапуск пульта на копии Data восстановил тот же результат.");
+            Check(Field<ComboBox>("AnimationBox").SelectedItem as string == "Волна", "После перезапуска восстановлен эффект текста.");
+            Field<ComboBox>("KindBox").SelectedIndex = 1;
+            Check(Field<ComboBox>("AnimationBox").SelectedItem as string == "Перебор", "Числовой эффект сохранён отдельно от текстового.");
+            Field<ComboBox>("KindBox").SelectedIndex = 2;
+            Check(Field<ComboBox>("AnimationBox").SelectedItem as string == "Волна", "Текстовый эффект восстановлен после обратного переключения.");
             Check(Field<NumberField>("CountBox").Value == 3, "Настройки тиража сохранены.");
             Check(Field<CheckBox>("SoundBox").IsChecked == false, "На новом пути сохранено отключение звука.");
             window.Close();

@@ -24,7 +24,7 @@ internal static partial class Program
             Check(modeReady.SequenceEqual(Pixels(Render(tv, 640, 360))), "Нечисловой Ready синхронен на Preview и TV.");
             frame.Phase = ScenePhase.Running;
             var modeRunning = Pixels(Render(tv, 640, 360));
-            frame.Seconds += 0.3;
+            frame.Seconds += 1.3;
             Check(!modeRunning.SequenceEqual(Pixels(Render(tv, 640, 360))), "Нечисловой Running показывает варианты.");
             frame.Phase = ScenePhase.Winner;
             int modeWinnerRendered = 0;
