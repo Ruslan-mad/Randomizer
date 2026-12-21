@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
 
 namespace Randomizer.Core;
 
@@ -46,13 +47,16 @@ public sealed partial class SqliteResultStore : IResultStore, IDisposable
                         created TEXT NOT NULL, nums TEXT NOT NULL, rehearsal INTEGER NOT NULL CHECK(rehearsal=0),
                         animation TEXT NOT NULL, revealed INTEGER NOT NULL DEFAULT 0,
                         from_no INTEGER NOT NULL, to_no INTEGER NOT NULL, digits INTEGER NOT NULL,
-                        duration_ms INTEGER NOT NULL, draw_number INTEGER NOT NULL);
+                        duration_ms INTEGER NOT NULL, draw_number INTEGER NOT NULL,
+                        kind INTEGER NOT NULL DEFAULT 0, items TEXT NULL);
                     CREATE UNIQUE INDEX IF NOT EXISTS draw_sequence ON draws(session,draw_number);
                     CREATE TABLE IF NOT EXISTS attempts(
                         session TEXT PRIMARY KEY REFERENCES sessions(id), id TEXT NOT NULL UNIQUE);
                     COMMIT;
                     """;
                 setup.ExecuteNonQuery();
+                EnsureColumn("draws", "kind", "INTEGER NOT NULL DEFAULT 0");
+                EnsureColumn("draws", "items", "TEXT NULL");
                 CheckDatabase(_db);
                 Backup();
             }
@@ -67,6 +71,18 @@ public sealed partial class SqliteResultStore : IResultStore, IDisposable
             _lease.Dispose();
             throw;
         }
+    }
+
+    private void EnsureColumn(string table, string column, string declaration)
+    {
+        using var command = _db.CreateCommand();
+        command.CommandText = $"PRAGMA table_info({table})";
+        using var reader = command.ExecuteReader();
+        while (reader.Read()) if (reader.GetString(1) == column) return;
+        reader.Close();
+        using var alter = _db.CreateCommand();
+        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {declaration}";
+        alter.ExecuteNonQuery();
     }
 
     private static SqliteConnection Open(string path, SqliteOpenMode mode)
@@ -179,8 +195,8 @@ public sealed partial class SqliteResultStore : IResultStore, IDisposable
         using var command = _db.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO draws(id,session,created,nums,rehearsal,animation,revealed,from_no,to_no,digits,duration_ms,draw_number)
-            SELECT $id,$s,$time,$nums,0,$animation,0,$from,$to,$digits,$duration,$number
+            INSERT INTO draws(id,session,created,nums,rehearsal,animation,revealed,from_no,to_no,digits,duration_ms,draw_number,kind,items)
+            SELECT $id,$s,$time,$nums,0,$animation,0,$from,$to,$digits,$duration,$number,$kind,$items
             FROM attempts JOIN sessions ON attempts.session=sessions.id
             WHERE attempts.id=$id AND attempts.session=$s AND active=1
             ON CONFLICT(id) DO NOTHING;
@@ -195,13 +211,15 @@ public sealed partial class SqliteResultStore : IResultStore, IDisposable
         command.Parameters.AddWithValue("$digits", result.Digits);
         command.Parameters.AddWithValue("$duration", (result.Duration ?? TimeSpan.Zero).Ticks / TimeSpan.TicksPerMillisecond);
         command.Parameters.AddWithValue("$number", result.DrawNumber);
+        command.Parameters.AddWithValue("$kind", (int)result.Kind);
+        command.Parameters.AddWithValue("$items", (object?) (result.Items == null ? null : JsonSerializer.Serialize(result.Items)) ?? DBNull.Value);
         command.ExecuteNonQuery();
 
         // После обрыва связи во время COMMIT этот ID уже может быть записан.
         command.CommandText = """
             SELECT COUNT(*) FROM draws WHERE id=$id AND session=$s AND created=$time
             AND nums=$nums AND rehearsal=0 AND animation=$animation AND from_no=$from
-            AND to_no=$to AND digits=$digits AND duration_ms=$duration AND draw_number=$number
+            AND to_no=$to AND digits=$digits AND duration_ms=$duration AND draw_number=$number AND kind=$kind AND items IS $items
             """;
         if ((long)command.ExecuteScalar()! != 1)
             throw new InvalidOperationException("Не совпадают данные тиража. Сохранение прервано.");
@@ -216,21 +234,33 @@ public sealed partial class SqliteResultStore : IResultStore, IDisposable
 
     private static IReadOnlyList<DrawResult> Read(SqliteConnection db, Guid? sessionId)
     {
+        using var schema = db.CreateCommand();
+        schema.CommandText = "PRAGMA table_info(draws)";
+        using var columnsReader = schema.ExecuteReader();
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (columnsReader.Read()) columns.Add(columnsReader.GetString(1));
+        string kindColumn = columns.Contains("kind") ? "kind" : "0";
+        string itemsColumn = columns.Contains("items") ? "items" : "NULL";
         using var command = db.CreateCommand();
         command.CommandText = """
-            SELECT id, session, created, nums, animation, from_no, to_no, digits, duration_ms, draw_number, revealed
-            FROM draws WHERE rehearsal=0
-            """ + (sessionId.HasValue ? " AND session=$s ORDER BY draw_number" : " ORDER BY rowid");
+            SELECT id, session, created, nums, animation, from_no, to_no, digits, duration_ms, draw_number, revealed,
+            """ + kindColumn + "," + itemsColumn + " FROM draws WHERE rehearsal=0" +
+            (sessionId.HasValue ? " AND session=$s ORDER BY draw_number" : " ORDER BY rowid");
         if (sessionId.HasValue) command.Parameters.AddWithValue("$s", sessionId.Value.ToString());
         using var reader = command.ExecuteReader();
         var rows = new List<DrawResult>();
         while (reader.Read())
         {
+            DrawItem[]? items;
+            try { items = reader.IsDBNull(12) ? null : JsonSerializer.Deserialize<DrawItem[]>(reader.GetString(12)); }
+            catch (JsonException ex) { throw new InvalidDataException("В истории повреждён список элементов.", ex); }
             rows.Add(new(Guid.Parse(reader.GetString(0)), Guid.Parse(reader.GetString(1)),
                 DateTimeOffset.ParseExact(reader.GetString(2), "O", CultureInfo.InvariantCulture),
-                Array.AsReadOnly(reader.GetString(3).Split(',').Select(s => int.Parse(s, CultureInfo.InvariantCulture)).ToArray()),
+                Array.AsReadOnly(string.IsNullOrEmpty(reader.GetString(3)) ? Array.Empty<int>() : reader.GetString(3).Split(',').Select(s => int.Parse(s, CultureInfo.InvariantCulture)).ToArray()),
                 false, reader.GetString(4), reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7),
-                TimeSpan.FromMilliseconds(reader.GetInt64(8)), reader.GetInt32(9), reader.GetBoolean(10)));
+                TimeSpan.FromMilliseconds(reader.GetInt64(8)), reader.GetInt32(9), reader.GetBoolean(10),
+                reader.IsDBNull(11) ? DrawKind.Numbers : (DrawKind)reader.GetInt32(11),
+                items));
         }
         return rows;
     }

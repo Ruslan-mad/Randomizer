@@ -61,6 +61,15 @@ public sealed class DrawEngine
         lock (_gate) Prepare(options);
     }
 
+    public IReadOnlyList<DrawEntry> AvailableEntries(DrawOptions options)
+    {
+        lock (_gate)
+        {
+            var history = options.Rehearsal ? _practice : _store.History(_session);
+            return new NumberPool(options, history).AvailableEntries();
+        }
+    }
+
     private (NumberPool Pool, int Number) Prepare(DrawOptions options)
     {
         EnsureReady();
@@ -81,6 +90,8 @@ public sealed class DrawEngine
         {
             if (options.ManualNumbers is { } numbers)
                 options = options with { ManualNumbers = Array.AsReadOnly(numbers.ToArray()) };
+            if (options.Entries is { } entries) options = options with { Entries = Array.AsReadOnly(entries.Select(e => e with { }).ToArray()) };
+            if (options.Participant != null) options = options with { Participant = options.Participant.Trim() };
             var (pool, number) = Prepare(options);
             var attempt = Guid.NewGuid();
             if (!_rehearsal)
@@ -128,10 +139,12 @@ public sealed class DrawEngine
         var options = _options!;
         var elapsed = _clock.GetElapsedTime(_started);
         var created = _clock.GetUtcNow();
-        var numbers = options.ManualNumbers ?? _pool!.Sample(options.Count, _next);
+        var numbers = options.Kind == DrawKind.Numbers ? options.ManualNumbers ?? _pool!.Sample(options.Count, _next) : Array.Empty<int>();
+        DrawItem[] items = options.Kind == DrawKind.Numbers ? [] : _pool!.SampleItems(options.Count, _next).ToArray();
         _pool = null;
         _pending = new(_attempt, _session, created, numbers, _rehearsal, options.Animation,
-            options.From, options.To, options.Digits, elapsed, _drawNumber);
+            options.From, options.To, options.Digits, elapsed, _drawNumber, false, options.Kind,
+            options.Kind == DrawKind.Numbers ? null : Array.AsReadOnly<DrawItem>(items));
         return Persist();
     }
 
@@ -267,8 +280,11 @@ public sealed class DrawEngine
         _options = draw == null ? null : OptionsFor(draw);
     }
 
-    private static DrawOptions OptionsFor(DrawResult draw) => new(draw.From, draw.To, draw.Numbers.Count,
-        Digits: draw.Digits, Animation: draw.Animation, Duration: draw.Duration, Rehearsal: draw.Rehearsal);
+    private static DrawOptions OptionsFor(DrawResult draw) => new(draw.From, draw.To,
+        draw.Kind == DrawKind.Numbers ? draw.Numbers.Count : draw.Items?.Count ?? 1,
+        Digits: draw.Digits, Animation: draw.Animation, Duration: draw.Duration, Rehearsal: draw.Rehearsal,
+        Kind: draw.Kind, Entries: draw.Items?.Select(i => new DrawEntry(i.Label, i.ImagePath)).ToArray(),
+        Participant: draw.Items?.FirstOrDefault()?.Group);
 
     private void EnsureReady()
     {

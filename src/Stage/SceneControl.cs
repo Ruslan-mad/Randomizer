@@ -1,14 +1,21 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace Randomizer.Stage;
 
 /// <summary>Во всех окнах используются одинаковое время кадра и координаты холста 1920×1080.</summary>
-public sealed class SceneControl : FrameworkElement
+public sealed partial class SceneControl : FrameworkElement
 {
+    private static readonly Dictionary<(string, int), BitmapSource?> PhotoCache = new();
+    private static readonly HashSet<(string, int)> PhotoPending = new();
+    private static readonly Queue<(string, int)> PhotoOrder = new();
+    private static readonly object PhotoGate = new();
+    private static event Action? PhotosReady;
     private bool _animate;
     private static readonly Brush ReelFade = CreateReelFade();
     private static Brush CreateReelFade()
@@ -42,6 +49,7 @@ public sealed class SceneControl : FrameworkElement
             controller.Frame.PropertyChanged += FrameChanged;
             controller.Frame.Numbers.CollectionChanged += NumbersChanged;
             controller.Changed += Changed;
+            PhotosReady += InvalidateVisual;
             Refresh();
         };
         Unloaded += (_, _) =>
@@ -49,6 +57,7 @@ public sealed class SceneControl : FrameworkElement
             controller.Frame.PropertyChanged -= FrameChanged;
             controller.Frame.Numbers.CollectionChanged -= NumbersChanged;
             controller.Changed -= Changed;
+            PhotosReady -= InvalidateVisual;
             Animate(false);
         };
         IsVisibleChanged += (_, _) => Refresh();
@@ -58,12 +67,15 @@ public sealed class SceneControl : FrameworkElement
     private void NumbersChanged(object? s, NotifyCollectionChangedEventArgs e) => InvalidateVisual();
     private void Changed(object? s, EventArgs e) => Refresh();
 
+    private const double SettleSeconds = .22;
+    private static double WinnerDuration(SceneFrame f) => f.SessionSummary ? 0 : f.Celebration ? 3 : f.Settling && f.Kind == "Numbers" ? SettleSeconds : 0;
+
     private void Refresh()
     {
         var f = Controller.Frame;
         Animate(IsLoaded && IsVisible && Editing == null && !f.Blackout && !f.ShowIntro &&
             (f.Phase is ScenePhase.Running or ScenePhase.Countdown ||
-             f.Phase == ScenePhase.Winner && f.Celebration && f.Clock.Elapsed.TotalSeconds < 3));
+             f.Phase == ScenePhase.Winner && f.Clock.Elapsed.TotalSeconds < WinnerDuration(f)));
         InvalidateVisual();
     }
 
@@ -87,7 +99,7 @@ public sealed class SceneControl : FrameworkElement
             f.LastTick = stamp;
             f.Seconds = seconds;
         }
-        if (f.Phase == ScenePhase.Winner && f.Seconds >= 3) Animate(false);
+        if (f.Phase == ScenePhase.Winner && f.Seconds >= WinnerDuration(f)) Animate(false);
         InvalidateVisual();
     }
 
@@ -105,10 +117,11 @@ public sealed class SceneControl : FrameworkElement
         var design = _card ?? Controller.Design(scene);
         var theme = design.Style.Theme;
         var phase = sample ? ScenePhase.Winner : f.Phase;
-        var count = sample ? 1 : phase == ScenePhase.Winner ? f.Numbers.Count : f.Count;
-        var celebration = !sample && f.Celebration && phase == ScenePhase.Winner && f.Seconds < 3 && scene == StageScene.Draw && count > 0;
+        bool mode = !sample && f.Kind != "Numbers";
+        var count = sample ? 1 : phase == ScenePhase.Winner ? (mode ? f.Results.Count : f.Numbers.Count) : f.Count;
+        var celebration = !sample && !f.SessionSummary && f.Celebration && phase == ScenePhase.Winner && f.Seconds < 3 && scene == StageScene.Draw && count > 0;
         StageArt.Background(dc, Controller, design.Style);
-        if (count > 5 && scene == StageScene.Draw && phase != ScenePhase.Countdown)
+        if (!mode && count > 5 && scene == StageScene.Draw && phase != ScenePhase.Countdown)
         {
             dc.PushOpacity(.67);
             dc.DrawRectangle(StageArt.Ink(theme switch
@@ -127,13 +140,17 @@ public sealed class SceneControl : FrameworkElement
             if (l.Kind == "Number")
             {
                 if (phase == ScenePhase.Countdown) Countdown(dc, l, f);
+                else if (mode) shown = DrawMode(dc, l, f);
                 else shown = Results(dc, l, theme, f, phase, count, sample);
             }
             else if (sample || scene == StageScene.Intro || phase != ScenePhase.Countdown)
             {
-                if (l.Kind == "Text" && l.Text == SceneDesign.Heading)
+                if (!sample && f.SessionSummary && scene == StageScene.Draw && l.Kind == "Text" && (l.Text == SceneDesign.Heading || l.Name == "Заголовок"))
+                    l = l with { Text = "ИТОГИ СЕССИИ" };
+                else if (l.Kind == "Text" && l.Text == SceneDesign.Heading)
                 {
-                    if (phase == ScenePhase.Running || phase == ScenePhase.Ready) l = l with { Text = "РОЗЫГРЫШ" };
+                    if (mode) l = l with { Text = f.Title == SceneDesign.Heading ? ModeTitle(f.Kind, phase, count) : f.Title };
+                    else if (phase == ScenePhase.Running || phase == ScenePhase.Ready) l = l with { Text = "РОЗЫГРЫШ" };
                     else if (celebration && theme == SceneTheme.Party) l = l with { Text = "ПОЗДРАВЛЯЕМ!" };
                     else if (count > 1) l = l with { Text = "ВЫИГРЫШНЫЕ НОМЕРА" };
                     if (theme == SceneTheme.Minimal)
@@ -145,9 +162,17 @@ public sealed class SceneControl : FrameworkElement
         }
         dc.Pop();
         dc.Pop();
-        if (shown && !sample && phase == ScenePhase.Winner && scene == StageScene.Draw)
+        if (shown && !sample && !f.SessionSummary && phase == ScenePhase.Winner && scene == StageScene.Draw)
             WinnerRendered?.Invoke();
     }
+
+    private static string ModeTitle(string kind, ScenePhase phase, int count) => phase switch
+    {
+        ScenePhase.Ready => "ГОТОВЫ?",
+        ScenePhase.Running => kind == "Teams" ? "ФОРМИРУЕМ КОМАНДЫ" : "ВЫБИРАЕМ...",
+        _ => kind switch
+        { "Names" or "Photos" or "Weighted" => count > 1 ? "ПОБЕДИТЕЛИ" : "ПОБЕДИТЕЛЬ", "Tickets" => count > 1 ? "ВЫИГРЫШНЫЕ БИЛЕТЫ" : "ВЫИГРЫШНЫЙ БИЛЕТ", "Teams" => "СОСТАВ КОМАНД", "Prizes" => "РОЗЫГРЫШ ПРИЗОВ", _ => "РОЗЫГРЫШ" }
+    };
 
     private static void Countdown(DrawingContext dc, StageLayer l, SceneFrame f)
     {
@@ -201,7 +226,7 @@ public sealed class SceneControl : FrameworkElement
         string[] labels = [];
         if (phase == ScenePhase.Winner)
         {
-            labels = sample ? ["042"] : f.Numbers.Select(n => n.ToString("D" + digits, CultureInfo.InvariantCulture)).ToArray();
+            labels = sample ? ["42"] : f.Numbers.Select(n => n.ToString(CultureInfo.InvariantCulture)).ToArray();
             digits = labels.Max(s => s.Length);
         }
         var bounds = l.Bounds;
@@ -223,6 +248,8 @@ public sealed class SceneControl : FrameworkElement
         pitch = Math.Min(pitch, cw / digits);
         var w = Math.Min(h * ratio * .97, pitch * .98);
         var time = f.Seconds;
+        double settling = !sample && !f.SessionSummary && f.Settling && phase == ScenePhase.Winner
+            ? Math.Pow(Math.Max(0, 1 - time / SettleSeconds), 2) : 0;
         for (int i = 0; i < count; i++)
         {
             var row = i / cols;
@@ -239,7 +266,30 @@ public sealed class SceneControl : FrameworkElement
             {
                 var x = cx + (j + .5 - slots / 2d) * pitch;
                 var seed = i * 7 + j * 3;
-                if (str != null) StageArt.Digit(dc, str[j] - '0', l, x, cy, w, h);
+                if (str != null)
+                {
+                    double y = cy, height = h;
+                    if (settling > 0)
+                    {
+                        switch (f.Animation)
+                        {
+                            case "Барабаны":
+                                y -= h * .12 * settling;
+                                height *= 1 - .2 * settling;
+                                break;
+                            case "Перекидное табло":
+                                height *= 1 - .23 * settling;
+                                break;
+                            case "По разрядам":
+                                y += h * .08 * settling * (j + 1) / slots;
+                                break;
+                            default:
+                                height *= 1 - .075 * settling;
+                                break;
+                        }
+                    }
+                    StageArt.Digit(dc, str[j] - '0', l, x, y, w, height);
+                }
                 else if (phase == ScenePhase.Ready)
                 {
                     dc.PushOpacity(.74);

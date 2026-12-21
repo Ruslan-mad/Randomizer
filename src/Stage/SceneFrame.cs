@@ -11,6 +11,9 @@ public enum StageScene { Draw, Intro }
 /// <summary>Единый кадр сцены, который обновляет приложение и читают Preview/TV.</summary>
 public sealed class SceneFrame : INotifyPropertyChanged
 {
+    private string _kind = "Numbers";
+    private IReadOnlyList<SceneItem> _candidates = [];
+    private IReadOnlyList<SceneItem> _results = [];
     private ScenePhase _phase;
     private SceneTheme _theme = SceneTheme.Premium;
     private string _title = "ВЫИГРЫШНЫЙ НОМЕР";
@@ -22,10 +25,15 @@ public sealed class SceneFrame : INotifyPropertyChanged
     private double _progress;
     private bool _showIntro;
     private bool _blackout;
+    private bool _sessionSummary;
+    internal bool Settling { get; private set; }
     private bool _celebration = true;
     private string? _introTitle = "РОЗЫГРЫШ НАЧИНАЕТСЯ";
 
     public event PropertyChangedEventHandler? PropertyChanged;
+    public string Kind { get => _kind; set => Set(ref _kind, value ?? "Numbers"); }
+    public IReadOnlyList<SceneItem> Candidates { get => _candidates; set => Set(ref _candidates, value ?? []); }
+    public IReadOnlyList<SceneItem> Results { get => _results; set => Set(ref _results, value ?? []); }
     public ObservableCollection<int> Numbers { get; } = [];
     internal readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
     internal double Seconds { get; set; }
@@ -36,6 +44,7 @@ public sealed class SceneFrame : INotifyPropertyChanged
         set
         {
             if (_phase == value) return;
+            Settling = _phase == ScenePhase.Running && value == ScenePhase.Winner;
             Clock.Restart();
             Seconds = 0;
             LastTick = -1;
@@ -52,8 +61,11 @@ public sealed class SceneFrame : INotifyPropertyChanged
     public double Progress { get => _progress; set => Set(ref _progress, Math.Clamp(value, 0, 1)); }
     public bool ShowIntro { get => _showIntro; set => Set(ref _showIntro, value); }
     public bool Blackout { get => _blackout; set => Set(ref _blackout, value); }
+    public bool SessionSummary { get => _sessionSummary; set => Set(ref _sessionSummary, value); }
     public bool Celebration { get => _celebration; set => Set(ref _celebration, value); }
     public string? IntroTitle { get => _introTitle; set => Set(ref _introTitle, value); }
     private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
     { if (EqualityComparer<T>.Default.Equals(field, value)) return; field = value; PropertyChanged?.Invoke(this, new(name)); }
 }
+
+public sealed record SceneItem(string Label, string? ImagePath = null, string? Group = null);

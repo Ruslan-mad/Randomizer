@@ -6,20 +6,27 @@ using System.Runtime.CompilerServices;
 namespace Randomizer.Core;
 
 public enum DrawMode { Manual, Timed }
+public enum DrawKind { Numbers, Names, Photos, Tickets, Teams, Prizes, Weighted }
 public enum DrawPhase { Idle, Running, SaveFailed, Completed }
+
+public sealed record DrawEntry(string Label, string? ImagePath = null, int Weight = 1);
+public sealed record DrawItem(string Label, string? ImagePath = null, string? Group = null);
 
 public sealed record DrawOptions(
     int From, int To, int Count = 1, bool NoRepeats = false,
     int Digits = 3, string Animation = "Перебор",
     DrawMode Mode = DrawMode.Manual, TimeSpan? Duration = null,
-    bool Rehearsal = false, IReadOnlyList<int>? ManualNumbers = null);
+    bool Rehearsal = false, IReadOnlyList<int>? ManualNumbers = null,
+    DrawKind Kind = DrawKind.Numbers, IReadOnlyList<DrawEntry>? Entries = null,
+    int TeamCount = 2, string? Participant = null);
 
 public sealed record DrawResult(
     Guid Id, Guid SessionId, DateTimeOffset CreatedAt, IReadOnlyList<int> Numbers,
     bool Rehearsal, string Animation, int From = 0, int To = 0,
-    int Digits = 3, TimeSpan? Duration = null, int DrawNumber = 1, bool Revealed = false)
+    int Digits = 3, TimeSpan? Duration = null, int DrawNumber = 1, bool Revealed = false,
+    DrawKind Kind = DrawKind.Numbers, IReadOnlyList<DrawItem>? Items = null)
 {
-    public string Format(int number) => number.ToString($"D{Digits}", CultureInfo.InvariantCulture);
+    public string Format(int number) => number.ToString(CultureInfo.InvariantCulture);
 }
 
 public sealed record EngineSnapshot(

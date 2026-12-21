@@ -1,5 +1,8 @@
 using System.IO;
+using System.Reflection;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Microsoft.Data.Sqlite;
 using Randomizer;
 using Randomizer.Core;
@@ -9,6 +12,89 @@ namespace Smoke;
 
 internal static partial class Program
 {
+    private static void CheckModeConsole()
+    {
+        Click("DrawTab");
+        Click("RehearsalBox");
+        Field<CheckBox>("UseCountdown").IsChecked = false;
+        Field<ComboBox>("ModeBox").SelectedIndex = 1;
+        var kinds = new (int Index, string Input, int ResultCount)[]
+        {
+            (2, "Алиса\nБорис", 1), (4, "Билет-0007\nAB-009", 1),
+            (5, "Алиса\nБорис\nВера\nГлеб", 4), (6, "Книга\nСертификат", 1),
+            (7, "Редкий | 1\nЧастый | 4", 1)
+        };
+        foreach (var item in kinds)
+        {
+            Field<ComboBox>("KindBox").SelectedIndex = item.Index;
+            Field<TextBox>("EntriesInput").Text = item.Input;
+            if (item.Index == 6) Field<TextBox>("ParticipantInput").Text = "Алиса";
+            if (item.Index == 2) Capture("mode-names");
+            if (item.Index == 5) Capture("mode-teams");
+            Pump(120);
+            Check(Field<CheckBox>("NoRepeatsBox").IsVisible == (item.Index != 5), $"Видимость фильтра исключений соответствует режиму {item.Index}.");
+            Click("StartButton");
+            Check(Frame.Phase == ScenePhase.Running && Frame.Candidates.Count > 0, $"Режим {item.Index} показывает список и запускается. Phase={Frame.Phase}; проблема={Field<TextBlock>("Problem").Text}");
+            Pump(120);
+            Click("StartButton");
+            Until(() => Frame.Phase == ScenePhase.Winner, $"Режим {item.Index} завершил показ.");
+            Until(() => Field<Button>("ReplayLast").IsEnabled, $"Режим {item.Index} подтвердил показ.");
+            Check(Frame.Results.Count == item.ResultCount, $"Режим {item.Index} показал ожидаемое число результатов.");
+            Pump(260);
+            if (item.Index == 4) Check(Frame.Results[0].Label is "Билет-0007" or "AB-009", "Билет сохранён как текст с префиксом и нулями.");
+            if (item.Index == 5) Check(Frame.Results.Select(x => x.Group).Distinct().Count() == 2, "Команды содержат всех участников и группы.");
+            if (item.Index == 6) Check(Frame.Results[0].Group == "Алиса", "Приз привязан к получателю.");
+        }
+        Click("RehearsalBox");
+        Check(Field<ComboBox>("KindBox").SelectedIndex == 1 && Field<NumberField>("CountBox").Value == 3,
+            "После репетиции восстановлены боевой режим и число результатов.");
+        Field<ComboBox>("KindBox").SelectedIndex = 2;
+        Field<TextBox>("EntriesInput").Text = "Имя для очистки";
+        Pump(350);
+        Field<TextBox>("EntriesInput").Text = "";
+        Pump(350);
+        Field<ComboBox>("KindBox").SelectedIndex = 1;
+        Field<ComboBox>("KindBox").SelectedIndex = 2;
+        Check(Field<TextBox>("EntriesInput").Text.Length == 0 && !Field<Button>("StartButton").IsEnabled,
+            "Пустой список имён сохранён после переключения; запуск без списка заблокирован.");
+        Capture("mode-empty-list");
+    }
+
+    private static void CheckPhotoRestart(string folder)
+    {
+        var image = new RenderTargetBitmap(12, 12, 96, 96, PixelFormats.Pbgra32);
+        var visual = new DrawingVisual();
+        using (var context = visual.RenderOpen()) context.DrawRectangle(Brushes.CornflowerBlue, null, new System.Windows.Rect(0, 0, 12, 12));
+        image.Render(visual);
+        var source = Path.Combine(Path.GetDirectoryName(folder)!, "Синтетическое фото.png");
+        using (var stream = File.Create(source)) { var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image)); encoder.Save(stream); }
+        Open(folder);
+        Field<ComboBox>("KindBox").SelectedIndex = 3;
+        var import = typeof(MainWindow).GetMethod("ImportPhotoFiles", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("Не найден импорт фото.");
+        import.Invoke(window, [new[] { source }]);
+        Check(Field<ListBox>("PhotoList").Items.Count == 1, "UI добавил синтетическое фото в локальный список.");
+        Capture("mode-photos");
+        Field<ComboBox>("ModeBox").SelectedIndex = 1;
+        Field<CheckBox>("UseCountdown").IsChecked = false;
+        Click("StartButton"); Pump(120); Click("StartButton");
+        Until(() => Field<Button>("ReplayLast").IsEnabled, "Фото показано на сцене.");
+        Check(Frame.Results.Single().ImagePath is { } p && File.Exists(p), "Победившее фото имеет абсолютный локальный путь.");
+        window.Close(); Pump(100);
+        var copy = folder + "-copy";
+        CopyData(folder, copy);
+        Open(copy);
+        Check(Frame.Results.Single().ImagePath is { } restored && restored.StartsWith(Path.Combine(copy, "Photos"), StringComparison.OrdinalIgnoreCase) && File.Exists(restored),
+            "После перемещения Data фото восстановилось из относительного пути.");
+        Field<ListBox>("PhotoList").SelectedIndex = 0;
+        Click("RemovePhoto"); Pump(350);
+        Field<ComboBox>("KindBox").SelectedIndex = 1;
+        Field<ComboBox>("KindBox").SelectedIndex = 3;
+        Check(Field<ListBox>("PhotoList").Items.Count == 0 && !Field<Button>("StartButton").IsEnabled,
+            "Удалённое последнее фото осталось удалённым после повторного входа; запуск заблокирован.");
+        window.Close(); Pump(100);
+    }
+
     private static int[] CheckConsole(string? videoPath)
     {
         Check(Frame.Phase == ScenePhase.Ready && Frame.Numbers.Count == 0, "Пульт готов без победителя.");

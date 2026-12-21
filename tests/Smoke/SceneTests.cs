@@ -15,6 +15,33 @@ internal static partial class Program
             var tv = new SceneControl(controller);
             var frame = controller.Frame;
             frame.Celebration = false;
+            // Синтетические кадры режимов: одинаковый рендер в Preview и TV, включая пустой Numbers.
+            frame.Kind = "Names";
+            frame.Candidates = Enumerable.Range(1, 100).Select(i => new SceneItem($"Участник {i:000} с длинным тестовым именем")).ToArray();
+            frame.Results = [new SceneItem("Александр — победитель")];
+            frame.Phase = ScenePhase.Ready;
+            var modeReady = Pixels(Render(preview, 640, 360));
+            Check(modeReady.SequenceEqual(Pixels(Render(tv, 640, 360))), "Нечисловой Ready синхронен на Preview и TV.");
+            frame.Phase = ScenePhase.Running;
+            var modeRunning = Pixels(Render(tv, 640, 360));
+            frame.Seconds += 0.3;
+            Check(!modeRunning.SequenceEqual(Pixels(Render(tv, 640, 360))), "Нечисловой Running показывает варианты.");
+            frame.Phase = ScenePhase.Winner;
+            int modeWinnerRendered = 0;
+            tv.WinnerRendered += () => modeWinnerRendered++;
+            frame.Numbers.Clear();
+            var modeWinner = Render(tv, 1920, 1080);
+            Check(modeWinnerRendered == 1, "Нечисловой Winner завершает показ без числовых результатов.");
+            Save(modeWinner, "mode-names-winner");
+            frame.Kind = "Teams";
+            frame.Results = Enumerable.Range(1, 10).Select(i => new SceneItem($"Участник {i}", Group: $"Команда {(i + 1) / 2}")).ToArray();
+            Save(Render(tv, 1920, 1080), "mode-teams-winner");
+            frame.Kind = "Prizes";
+            frame.Results = [new SceneItem("Главный длинный и ценный приз", Group: "Мария"), new SceneItem("Подарочный набор", Group: "Иван")];
+            Save(Render(tv, 1920, 1080), "mode-prizes-winner");
+            CheckModeScenes(controller, preview, tv, root);
+            frame.Kind = "Numbers";
+            frame.Results = [];
             frame.ShowIntro = true;
             Save(Render(tv, 1920, 1080), "19-tv-intro");
             frame.ShowIntro = false;
@@ -57,6 +84,41 @@ internal static partial class Program
             Save(Render(tv, 1920, 1080), "24-tv-multiple");
             Save(Render(tv, 768, 1366), "tv-portrait");
             frame.Celebration = false;
+            frame.Numbers.Clear();
+            frame.Numbers.Add(6);
+            frame.Count = 1;
+            foreach (string animation in animations)
+            {
+                frame.Animation = animation;
+                frame.Phase = ScenePhase.Running;
+                frame.Phase = ScenePhase.Winner;
+                int beforeRender = modeWinnerRendered;
+                var first = Pixels(Render(tv, 640, 360));
+                Check(modeWinnerRendered == beforeRender + 1, $"{animation}: результат показан в первом кадре.");
+                frame.Seconds = .25;
+                var settled = Pixels(Render(tv, 640, 360));
+                Check(!first.SequenceEqual(settled), $"{animation}: короткое движение завершилось на результате.");
+                frame.Digits = 1;
+                Check(settled.SequenceEqual(Pixels(Render(tv, 640, 360))), $"{animation}: номер 6 не дополнен нулями.");
+                frame.Digits = 3;
+            }
+            Save(Render(tv, 1920, 1080), "natural-number-6");
+            frame.Numbers.Add(20);
+            frame.Numbers.Add(107);
+            frame.Numbers.Add(1000);
+            frame.SessionSummary = true;
+            frame.Celebration = true;
+            int beforeSummary = modeWinnerRendered;
+            frame.Seconds = 0;
+            var summary = Pixels(Render(tv, 640, 360));
+            frame.Digits = 9;
+            frame.Seconds = 1.5;
+            Check(summary.SequenceEqual(Pixels(Render(tv, 640, 360))) && modeWinnerRendered == beforeSummary,
+                "Итоги сессии сохраняют длину каждого номера, отключают анимацию и подтверждение победителя.");
+            Save(Render(tv, 1920, 1080), "session-summary");
+            frame.SessionSummary = false;
+            frame.Celebration = false;
+            Check(!summary.SequenceEqual(Pixels(Render(tv, 640, 360))), "Итоги сессии имеют отдельный заголовок.");
             frame.Count = 100;
             frame.Digits = 9;
             frame.GridLayout = true;

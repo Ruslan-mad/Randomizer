@@ -19,6 +19,9 @@ public partial class MainWindow
     {
         loading = true;
         var p = preferences;
+        KindBox.SelectedIndex = Math.Clamp(p.KindIndex ?? (p.Count > 1 ? 1 : 0), 0, 7);
+        ParticipantInput.Text = p.Participant;
+        TeamCountBox.Text = p.TeamCount.ToString();
         FromBox.Text = p.From.ToString();
         ToBox.Text = p.To.ToString();
         CountBox.Text = p.Count.ToString();
@@ -33,6 +36,7 @@ public partial class MainWindow
         LayoutBox.SelectedIndex = p.Grid ? 1 : 0;
         RestoreLast.IsChecked = p.Restore;
         OpenOnLaunch.IsChecked = p.AutoOpen;
+        IntroOnOpen.IsChecked = p.IntroOnOpen;
         HidePointer.IsChecked = p.HideCursor;
         StayAwake.IsChecked = p.PreventSleep;
         Celebrate.IsChecked = p.Celebrate;
@@ -42,12 +46,19 @@ public partial class MainWindow
         Frame.Count = p.Count;
         Frame.Animation = p.Animation;
         loading = false;
+        lastKindIndex = -1;
+        KindChanged(KindBox, null!);
         CancelAssignment();
     }
 
     private void OptionsChanged()
     {
         if (loading || closing) return;
+        if (KindBox.SelectedIndex < 2 && CountBox.Value is >= 1 and <= 100)
+        {
+            var index = CountBox.Value == 1 ? 0 : 1;
+            if (KindBox.SelectedIndex != index) { changingKind = true; KindBox.SelectedIndex = index; changingKind = false; }
+        }
         if (Nudge.Value is >= 1 and <= 100 && Nudge.Value != appearance.NudgeStep)
             appearance.NudgeStep = Nudge.Value;
         if (CanEdit)
@@ -82,9 +93,23 @@ public partial class MainWindow
         if (Nudge.Value is < 1 or > 100) valid = false;
         p.Restore = RestoreLast.IsChecked == true;
         p.AutoOpen = OpenOnLaunch.IsChecked == true;
+        p.IntroOnOpen = IntroOnOpen.IsChecked == true;
         p.HideCursor = HidePointer.IsChecked == true;
         p.PreventSleep = StayAwake.IsChecked == true;
         p.Celebrate = Celebrate.IsChecked == true;
+        if (!practice)
+        {
+            var selectedKind = Math.Clamp(KindBox.SelectedIndex, 0, 7);
+            if (selectedKind < 2 || CurrentEntryTextValid(selectedKind))
+            {
+                p.KindIndex = selectedKind;
+                if (selectedKind >= 2) p.EntriesByKind[selectedKind.ToString()] = selectedKind == 3
+                    ? string.Join("\n", photoEntries.Select(x => x.Label + "\t" + x.ImagePath)) : EntriesInput.Text;
+                p.Participant = ParticipantInput.Text;
+                if (TeamCountBox.Value is >= 2 and <= 10) p.TeamCount = TeamCountBox.Value;
+            }
+            else valid = false;
+        }
         return WritePreferences(p, valid);
     }
 

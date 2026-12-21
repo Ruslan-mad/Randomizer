@@ -192,4 +192,52 @@ public sealed class StorageTests : IDisposable
         Assert.ThrowsAny<IOException>(() => new SqliteResultStore(path));
         Assert.Equal("occupied", File.ReadAllText(path));
     }
+
+    [Fact]
+    public void OpensAndMigratesVersionOneSchemaWithoutLosingHistory()
+    {
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = _data.FileName,
+            Pooling = false
+        }.ToString()))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            var sid = Guid.NewGuid();
+            cmd.CommandText = """
+                CREATE TABLE sessions(id TEXT PRIMARY KEY, created TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE draws(id TEXT PRIMARY KEY, session TEXT NOT NULL REFERENCES sessions(id), created TEXT NOT NULL,
+                  nums TEXT NOT NULL, rehearsal INTEGER NOT NULL CHECK(rehearsal=0), animation TEXT NOT NULL,
+                  revealed INTEGER NOT NULL DEFAULT 0, from_no INTEGER NOT NULL, to_no INTEGER NOT NULL,
+                  digits INTEGER NOT NULL, duration_ms INTEGER NOT NULL, draw_number INTEGER NOT NULL);
+                CREATE TABLE attempts(session TEXT PRIMARY KEY REFERENCES sessions(id), id TEXT NOT NULL UNIQUE);
+                """;
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = "INSERT INTO sessions VALUES($s,$time,1)";
+            cmd.Parameters.AddWithValue("$s", sid.ToString());
+            cmd.Parameters.AddWithValue("$time", DateTimeOffset.UtcNow.ToString("O"));
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = "INSERT INTO draws VALUES($id,$s,$time,'7',0,'Перебор',1,7,7,1,0,1)";
+            cmd.Parameters.AddWithValue("$id", Guid.NewGuid().ToString());
+            cmd.ExecuteNonQuery();
+        }
+        using var store = _data.Open();
+        Assert.Equal(7, store.History(store.ActiveSessionId!.Value).Single().Numbers.Single());
+        Assert.Equal(DrawKind.Numbers, store.AllHistory().Single().Kind);
+    }
+
+    [Fact]
+    public void NonNumberKindsSurviveCloseAndReopenIncludingTicketTextAndPhotoPath()
+    {
+        using (var store = _data.Open())
+        {
+            var engine = new DrawEngine(store, new Clock(), _ => 0);
+            engine.Draw(new(0, 0, Kind: DrawKind.Tickets, Entries: [new("А-0007"), new("Билет") ]));
+            engine.Draw(new(0, 0, Kind: DrawKind.Photos, Entries: [new("Фото", "photos/local.jpg")]));
+        }
+        using var reopened = _data.Open();
+        Assert.Equal("А-0007", reopened.AllHistory()[0].Items!.Single().Label);
+        Assert.Equal("photos/local.jpg", reopened.AllHistory()[1].Items!.Single().ImagePath);
+    }
 }

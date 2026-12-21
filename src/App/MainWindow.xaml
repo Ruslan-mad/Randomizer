@@ -94,7 +94,19 @@
         </Style>
        </StackPanel.Resources>
        <StackPanel x:Name="Controls">
-        <DockPanel Margin="0,0,0,10">
+       <TextBlock Text="Вид розыгрыша" FontWeight="SemiBold" Margin="0,0,0,6"/>
+       <ComboBox x:Name="KindBox" Height="41" Margin="0,0,0,12" SelectionChanged="KindChanged"/>
+       <StackPanel x:Name="EntryOptions" Visibility="Collapsed">
+        <TextBlock x:Name="EntryHint" Text="Введите участников: по одному в строке. Лимит — 100 строк, 80 символов на имя." TextWrapping="Wrap" FontSize="15" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,7"/>
+        <TextBox x:Name="EntriesInput" VerticalContentAlignment="Top" HorizontalScrollBarVisibility="Auto" MaxLength="12000" AcceptsReturn="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" Height="150" FontSize="16" ToolTip="Один участник на строку"/>
+        <DockPanel x:Name="TeamsOptions" Margin="0,8,0,0" Visibility="Collapsed"><local:NumberField x:Name="TeamCountBox" DockPanel.Dock="Right" Width="90" Minimum="2" Maximum="10"/><TextBlock Text="Команд" VerticalAlignment="Center"/></DockPanel>
+        <DockPanel x:Name="PrizeOptions" Margin="0,8,0,0" Visibility="Collapsed"><TextBox x:Name="ParticipantInput" DockPanel.Dock="Right" Width="185" MaxLength="80"/><TextBlock Text="Получатель" VerticalAlignment="Center"/></DockPanel>
+        <Button x:Name="ChoosePhotos" Content="Добавить фотографии…" Margin="0,8,0,0" Click="ChoosePhotoFiles" Visibility="Collapsed"/>
+        <ListBox Background="{StaticResource PanelBrush}" Foreground="{StaticResource Ink}" BorderBrush="{StaticResource LineBrush}" x:Name="PhotoList" Height="100" Margin="0,5,0,0" Visibility="Collapsed"/>
+        <Button x:Name="RemovePhoto" Content="Удалить выбранное фото" Margin="0,4,0,0" Click="RemoveSelectedPhoto" Visibility="Collapsed"/>
+        <Border Style="{StaticResource OptionsDivider}"/>
+       </StackPanel>
+        <DockPanel x:Name="NumbersHeader" Margin="0,0,0,10">
          <Button x:Name="CollapseNumbers" DockPanel.Dock="Right" Style="{StaticResource GlyphButton}" Content="&#xE70D;" FontSize="17" Click="ToggleNumbers" ToolTip="Свернуть или развернуть диапазон"/>
          <TextBlock Style="{StaticResource Heading}" Text="Числа"/>
         </DockPanel>
@@ -105,8 +117,8 @@
          </Grid>
          <DockPanel Margin="0,17,0,0"><local:NumberField DockPanel.Dock="Right" x:Name="CountBox" Horizontal="True" Width="145" Minimum="1" Maximum="100"/><TextBlock Text="Количество"/></DockPanel>
          <DockPanel x:Name="LayoutOptions" Margin="0,10,0,0"><ComboBox x:Name="LayoutBox" DockPanel.Dock="Right" Width="145"/><TextBlock Text="Раскладка"/></DockPanel>
-         <CheckBox x:Name="NoRepeatsBox" Content="Без повторов" Margin="0,16,0,0" ToolTip="Исключить номера, выпавшие в этой сессии"/>
         </StackPanel>
+        <CheckBox x:Name="NoRepeatsBox" Content="Без повторов" Margin="0,10,0,0" ToolTip="Исключить уже использованные варианты"/>
         <Border Style="{StaticResource OptionsDivider}"/>
         <TextBlock Text="Анимация" FontWeight="SemiBold" FontSize="21" Margin="0,0,0,9"/>
         <ComboBox x:Name="AnimationBox" Height="40"/>
@@ -157,9 +169,16 @@
        <Border.RenderTransform><ScaleTransform x:Name="ProgressScale"/></Border.RenderTransform>
       </Border></Border>
      </DockPanel>
-     <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" MaxHeight="82" Focusable="False">
+     <StackPanel Grid.Row="3">
+      <StackPanel x:Name="LiveSummaryPager" Orientation="Horizontal" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,7,0,0">
+       <Button x:Name="LiveSummaryPrev" Content="Назад" Click="PageSummary"/>
+       <TextBlock x:Name="LiveSummaryPage" Margin="18,0"/>
+       <Button x:Name="LiveSummaryNext" Content="Далее" Click="PageSummary"/>
+      </StackPanel>
+     <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="82" Focusable="False">
       <TextBlock x:Name="Problem" Margin="0,8,0,0" FontSize="16" Foreground="#FFBF77" TextWrapping="Wrap"/>
      </ScrollViewer>
+     </StackPanel>
      <Grid Grid.Row="4" Margin="0,18,0,18" Height="60">
       <Grid.ColumnDefinitions><ColumnDefinition Width="233"/><ColumnDefinition Width="18"/><ColumnDefinition/><ColumnDefinition Width="18"/><ColumnDefinition Width="88"/></Grid.ColumnDefinitions>
       <Button x:Name="IntroButton" Click="Intro" Padding="6,0">
@@ -182,7 +201,7 @@
       <Grid>
        <DockPanel x:Name="RecentPane">
         <Button x:Name="ReplayLast" DockPanel.Dock="Right" Style="{StaticResource GlyphButton}" Content="&#xE72C;" Click="RepeatLast" ToolTip="Повторить последний показ"/>
-        <TextBlock Text="Последние номера" FontSize="20"/>
+        <TextBlock Text="Последние результаты" FontSize="20"/>
         <Border Width="1" Height="29" Margin="25,0" Background="{StaticResource LineBrush}"/>
         <StackPanel x:Name="RecentNumbers" Orientation="Horizontal" ClipToBounds="True"/>
        </DockPanel>
@@ -190,7 +209,7 @@
         <Button DockPanel.Dock="Right" Padding="12,7" VerticalAlignment="Center" Content="Выйти из репетиции" FontSize="16" Click="LeaveTest"/>
         <Button x:Name="ReplayTest" DockPanel.Dock="Right" Style="{StaticResource GlyphButton}" Content="&#xE72C;" Margin="0,0,10,0" Click="RepeatLast" ToolTip="Повторить пробный показ"/>
         <CheckBox x:Name="ManualOverride" Content="Задать вручную" Margin="0,0,16,0"/>
-        <TextBlock DockPanel.Dock="Left" Text="Тестовые номера" Foreground="{StaticResource MutedBrush}" Margin="0,0,14,0"/><TextBox MinWidth="150" x:Name="ManualInput" VerticalAlignment="Center" Margin="0,0,14,0" ToolTip="Введите номера через пробел или запятую"/>
+        <TextBlock DockPanel.Dock="Left" Visibility="{Binding Visibility, ElementName=ManualInput}" Text="Тестовые номера" Foreground="{StaticResource MutedBrush}" Margin="0,0,14,0"/><TextBox MinWidth="150" x:Name="ManualInput" VerticalAlignment="Center" Margin="0,0,14,0" ToolTip="Введите номера через пробел или запятую"/>
 
        </DockPanel>
       </Grid>
@@ -207,23 +226,41 @@
      <Button x:Name="SessionButton" DockPanel.Dock="Right" Content="Новая сессия" Margin="0,0,20,0" Click="NewSession"/>
      <TextBlock Text="История" Style="{StaticResource Heading}" FontSize="28"/>
     </DockPanel>
-    <DockPanel Grid.Row="1" Margin="0,20">
+        <StackPanel Grid.Row="1">
+     <Border Background="{StaticResource PanelBrush}" CornerRadius="5" Margin="0,12,0,0" Padding="14,9">
+      <DockPanel>
+       <Button x:Name="ShowSummary" Content="Показать итоги" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="18,0,0,0" Click="StartSummary"/>
+       <StackPanel x:Name="HistorySummaryPager" Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+        <Button x:Name="SummaryPrev" Content="‹" ToolTip="Предыдущая страница" Click="PageSummary"/>
+        <TextBlock x:Name="SummaryPage" Margin="10,0"/>
+        <Button x:Name="SummaryNext" Content="›" ToolTip="Следующая страница" Click="PageSummary"/>
+       </StackPanel>
+       <StackPanel Margin="0,0,12,0">
+        <TextBlock x:Name="SummaryCount" FontWeight="SemiBold"/>
+        <ScrollViewer MaxHeight="64" VerticalScrollBarVisibility="Auto" Focusable="False">
+         <TextBlock x:Name="SummaryNumbers" TextWrapping="Wrap" FontSize="17" Foreground="{StaticResource MutedBrush}"/>
+        </ScrollViewer>
+       </StackPanel>
+      </DockPanel>
+     </Border>
+    <DockPanel Margin="0,12">
      <ComboBox x:Name="Period" Width="220"/>
      <TextBox x:Name="DateFilter" ToolTip="Дата в формате ДД.ММ.ГГГГ" Width="160" Margin="12,0,0,0"/>
      <Border Width="1" Background="{StaticResource LineBrush}" Margin="22,6"/>
      <Grid DockPanel.Dock="Right" Width="325">
-      <TextBox x:Name="Search" Padding="45,6,10,6" ToolTip="Точный номер без учёта ведущих нулей"/>
+      <TextBox x:Name="Search" Padding="45,6,10,6" ToolTip="Номер, имя, билет, команда или получатель приза"/>
       <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Margin="13,0,0,0" IsHitTestVisible="False"/>
-      <TextBlock x:Name="Placeholder" Text="Найти номер" Foreground="{StaticResource MutedBrush}" Margin="47,0,0,0" IsHitTestVisible="False"/>
+      <TextBlock x:Name="Placeholder" Text="Найти результат" Foreground="{StaticResource MutedBrush}" Margin="47,0,0,0" IsHitTestVisible="False"/>
      </Grid>
      <TextBlock x:Name="Total" Foreground="{StaticResource MutedBrush}"/>
     </DockPanel>
+    </StackPanel>
     <Border Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6">
      <DockPanel>
       <Border DockPanel.Dock="Top" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Background="#202326">
        <Grid Margin="20,12,30,12" TextElement.FontWeight="SemiBold" TextElement.FontSize="17">
         <Grid.ColumnDefinitions><ColumnDefinition Width="80"/><ColumnDefinition Width="182"/><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="148"/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
-        <TextBlock Text="Тираж"/><TextBlock Grid.Column="1" Text="Дата и время"/><TextBlock Grid.Column="2" Text="Номера"/><TextBlock Grid.Column="3" Text="Диапазон"/><TextBlock Grid.Column="4" Text="Анимация"/><TextBlock Grid.Column="5" Text="Длительность"/>
+        <TextBlock Text="Тираж"/><TextBlock Grid.Column="1" Text="Дата и время"/><TextBlock Grid.Column="2" Text="Результат"/><TextBlock Grid.Column="3" Text="Вид розыгрыша"/><TextBlock Grid.Column="4" Text="Анимация"/><TextBlock Grid.Column="5" Text="Длительность"/>
        </Grid>
       </Border>
       <Grid>
@@ -244,7 +281,7 @@
           <Grid.ColumnDefinitions><ColumnDefinition Width="80"/><ColumnDefinition Width="182"/><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="148"/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
           <TextBlock Text="{Binding Number}" ToolTip="{Binding Session}"/>
           <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="{Binding Time}"/><TextBlock Text="{Binding Date}" Foreground="{StaticResource MutedBrush}" FontSize="14"/></StackPanel>
-          <TextBlock Grid.Column="2" Text="{Binding Numbers}" FontWeight="Bold" FontSize="24" TextWrapping="Wrap" Margin="0,0,12,0"/>
+          <TextBlock Grid.Column="2" Text="{Binding Numbers}" FontWeight="SemiBold" FontSize="20" MaxHeight="55" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" Margin="0,0,12,0"/>
           <TextBlock Grid.Column="3" Text="{Binding Range}" TextWrapping="Wrap" Margin="0,0,10,0"/>
           <TextBlock Grid.Column="4" Text="{Binding Animation}" TextWrapping="Wrap"/>
           <TextBlock Grid.Column="5" Text="{Binding Duration}"/>
@@ -308,6 +345,7 @@
         <Border Style="{StaticResource Divider}"/>
         <TextBlock Text="При запуске" Style="{StaticResource Heading}"/>
         <CheckBox x:Name="RestoreLast" Content="Восстанавливать сессию и последний розыгрыш" ToolTip="Если отключить, при следующем запуске начнётся новая сессия. История сохранится." Margin="0,15,0,0"/>
+        <CheckBox x:Name="IntroOnOpen" Content="Открывать экран с заставкой" Margin="0,15,0,0" ToolTip="При каждом открытии экрана зрители сначала видят заставку. Старт снимает её автоматически."/>
         <CheckBox x:Name="OpenOnLaunch" Content="Открывать экран зрителей" Margin="0,15,0,0"/>
         <Border Style="{StaticResource Divider}"/>
         <TextBlock Text="Во время показа" Style="{StaticResource Heading}"/>
@@ -317,7 +355,7 @@
         <Grid Margin="0,17,0,0">
          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="48"/><ColumnDefinition/></Grid.ColumnDefinitions>
          <DockPanel><local:NumberField DockPanel.Dock="Right" x:Name="Nudge" Width="112" Minimum="1" Maximum="100"/><TextBlock Text="Шаг стрелок редактора, пикселей"/></DockPanel>
-        <DockPanel Grid.Column="2"><local:NumberField DockPanel.Dock="Right" x:Name="DigitsBox" Width="112" Minimum="1" Maximum="9"/><TextBlock Text="Разрядов с ведущими нулями"/></DockPanel>
+        <DockPanel Grid.Column="2"><local:NumberField DockPanel.Dock="Right" x:Name="DigitsBox" Width="112" Minimum="1" Maximum="9"/><TextBlock Text="Разрядов в анимации"/></DockPanel>
         </Grid>
        </StackPanel>
        <ContentControl x:Name="SoundSection" HorizontalContentAlignment="Stretch"/>

@@ -53,6 +53,7 @@ public partial class MainWindow : Window
             preview.WinnerRendered += WinnerRendered;
             PreviewHost.Content = preview;
             sound = new SoundController(this.dataPath, Report, message => Dialog.Show(null, "Восстановление звука", message, "Восстановить"));
+            Frame.PropertyChanged += (_, e) => { if (e.PropertyName is nameof(SceneFrame.SessionSummary) or nameof(SceneFrame.Blackout)) RefreshSummaryControls(); };
             InitControls();
             ApplyPreferences();
             ShowPage(DrawTab);
@@ -121,6 +122,9 @@ public partial class MainWindow : Window
     private void InitControls()
     {
         AnimationBox.ItemsSource = new[] { "Перебор", "Барабаны", "По разрядам", "Перекидное табло" };
+        KindBox.ItemsSource = new[] { "Случайное число", "Несколько чисел", "Имена", "Фотографии", "Билеты", "Команды", "Призы", "Взвешенный выбор" };
+        KindBox.SelectedIndex = 0;
+        TeamCountBox.Text = "2";
         ModeBox.ItemsSource = new[] { "По времени", "Вручную" };
         LayoutBox.ItemsSource = new[] { "В ряд", "Сетка" };
         Period.ItemsSource = new[] { "Все даты", "Сегодня", "Вчера", "Указать дату" };
@@ -135,13 +139,16 @@ public partial class MainWindow : Window
             box.Changed += OptionsChanged;
         foreach (var combo in new[] { ModeBox, AnimationBox, LayoutBox })
             combo.SelectionChanged += (_, _) => OptionsChanged();
-        foreach (var check in new[] { NoRepeatsBox, UseCountdown, RestoreLast, OpenOnLaunch,
+        foreach (var check in new[] { NoRepeatsBox, UseCountdown, RestoreLast, OpenOnLaunch, IntroOnOpen,
             HidePointer, StayAwake, Celebrate, ManualOverride })
         {
             check.Checked += (_, _) => OptionsChanged();
             check.Unchecked += (_, _) => OptionsChanged();
         }
         ManualInput.TextChanged += (_, _) => UpdateControls();
+        EntriesInput.TextChanged += (_, _) => { if (!loading) { UpdateControls(); ScheduleSave(); } };
+        ParticipantInput.TextChanged += (_, _) => { if (!loading) { UpdateControls(); ScheduleSave(); } };
+        TeamCountBox.Changed += OptionsChanged;
         sound.Changed += SyncSound;
         SoundBox.Click += (_, _) => sound.Enabled = SoundBox.IsChecked == true;
         VolumeSlider.ValueChanged += (_, _) => { if (!syncingSound) sound.Volume = (int)VolumeSlider.Value; };

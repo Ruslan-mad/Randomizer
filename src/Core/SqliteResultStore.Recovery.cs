@@ -32,11 +32,19 @@ public sealed partial class SqliteResultStore
             throw new InvalidDataException("Неверное состояние тиража или ссылка на сессию.");
         foreach (var draw in Read(db, null))
         {
-            if (draw.DrawNumber < 1 || draw.Digits is < 1 or > 9 || draw.Duration < TimeSpan.Zero ||
-                draw.From < 0 || draw.To > 999_999_999 || draw.Numbers.Count is < 1 or > 100 ||
-                draw.Numbers.Any(n => n < draw.From || n > draw.To) ||
-                draw.Numbers.Distinct().Count() != draw.Numbers.Count)
+            if (!Enum.IsDefined(draw.Kind))
+                throw new InvalidDataException("В истории указан неизвестный вид тиража.");
+            if (draw.DrawNumber < 1 || draw.Digits is < 1 or > 9 || draw.Duration < TimeSpan.Zero)
+                throw new InvalidDataException("В истории есть тираж с недопустимыми параметрами.");
+            if (draw.Kind == DrawKind.Numbers &&
+                (draw.From < 0 || draw.To > 999_999_999 || draw.Numbers.Count is < 1 or > 100 ||
+                 draw.Numbers.Any(n => n < draw.From || n > draw.To) ||
+                 draw.Numbers.Distinct().Count() != draw.Numbers.Count))
                 throw new InvalidDataException("В истории есть тираж с недопустимыми параметрами или номерами.");
+            if (draw.Kind != DrawKind.Numbers &&
+                (draw.Items is not { Count: >= 1 and <= 100 } ||
+                 draw.Items.Any(i => i == null || string.IsNullOrWhiteSpace(i.Label) || i.Label.Length > 80)))
+                throw new InvalidDataException("В истории есть тираж с недопустимыми элементами.");
         }
     }
 

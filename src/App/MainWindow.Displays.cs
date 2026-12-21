@@ -204,6 +204,8 @@ public partial class MainWindow
     private void OpenScreen(Display screen)
     {
         if (stageWindow != null || screen.Handle == ConsoleMonitor) return;
+        bool previousIntro = Frame.ShowIntro;
+        PrepareIntroOnOpen(Frame, IntroOnOpen.IsChecked == true);
         var window = Surface();
         var scene = new SceneControl(appearance);
         window.Content = scene;
@@ -231,10 +233,21 @@ public partial class MainWindow
                 throw new InvalidOperationException("Не удалось расположить сцену на выбранном дисплее.");
             preferences.Screen = screen.Id;
             UpdateOutputOptions();
+            UpdateControls();
             RenderScreenStatus();
             ScheduleSave();
         }
-        catch (Exception ex) { CloseScreen(); Report($"Не удалось открыть экран. {ex.Message}"); }
+        catch (Exception ex)
+        {
+            CloseScreen();
+            Frame.ShowIntro = previousIntro;
+            Report($"Не удалось открыть экран. {ex.Message}");
+        }
+    }
+
+    private static void PrepareIntroOnOpen(SceneFrame frame, bool introOnOpen)
+    {
+        if (introOnOpen) frame.ShowIntro = true;
     }
 
     private void CloseScreen() => stageWindow?.Close();

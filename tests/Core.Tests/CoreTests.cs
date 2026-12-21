@@ -15,12 +15,21 @@ public sealed class CoreTests : IDisposable
         var engine = new DrawEngine(db);
         var all = engine.Draw(new(0, 99, Count: 100));
         Assert.Equal(Enumerable.Range(0, 100), all.Numbers.Order());
-        Assert.Equal("042", all.Format(42));
+        Assert.Equal("42", all.Format(42));
         var last = engine.Draw(new(999_999_999, 999_999_999, Digits: 1));
         Assert.Equal("999999999", last.Format(last.Numbers.Single()));
         var sparse = engine.Draw(new(0, 999_999_999, 100, true));
         Assert.Equal(100, sparse.Numbers.Distinct().Count());
         Assert.All(sparse.Numbers, n => Assert.InRange(n, 100, 999_999_998));
+    }
+
+    [Fact]
+    public void NumberFormattingNeverAddsLeadingZeroes()
+    {
+        var result = new DrawResult(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UnixEpoch,
+            [6], false, "Перебор", Digits: 3);
+        Assert.Equal("6", result.Format(6));
+        Assert.Equal("0", result.Format(0));
     }
 
     [Theory]
@@ -135,6 +144,41 @@ public sealed class CoreTests : IDisposable
         Assert.False(engine.Stop());
         Assert.Empty(engine.History());
         Assert.False(db.Interrupted);
+    }
+
+    [Fact]
+    public void ListDrawsAndReplayKeepItemsAndTeamsIncludeEveryone()
+    {
+        using var db = _data.Open();
+        var engine = new DrawEngine(db, new Clock(), n => n - 1);
+        var entries = new[] { new DrawEntry(" Ada "), new DrawEntry("Bert"), new DrawEntry("Cy") };
+        var draw = engine.Draw(new(0, 0, Kind: DrawKind.Names, Entries: entries, Count: 2));
+        Assert.Equal(2, draw.Items!.Count);
+        Assert.Empty(draw.Numbers);
+        Assert.True(engine.Replay(draw.Id));
+        Assert.Equal(DrawKind.Names, engine.Snapshot.Options!.Kind);
+        engine.EndReplay();
+        engine.MarkRevealed();
+        var teams = engine.Draw(new(0, 0, Kind: DrawKind.Teams, Entries: entries, TeamCount: 2, NoRepeats: true));
+        Assert.Equal(3, teams.Items!.Count);
+        Assert.Equal(new[] { "Команда 1", "Команда 2", "Команда 1" }, teams.Items.Select(i => i.Group));
+    }
+
+    [Fact]
+    public void TeamsBalanceOneHundredAndWeightedDrawUsesExactRngBoundary()
+    {
+        using var db = _data.Open();
+        var entries = Enumerable.Range(1, 100).Select(i => new DrawEntry($"P{i}")).ToArray();
+        var teamsEngine = new DrawEngine(db, new Clock(), _ => 0);
+        var teams = teamsEngine.Draw(new(0, 0, Kind: DrawKind.Teams, Entries: entries, TeamCount: 7));
+        Assert.Equal(100, teams.Items!.Count);
+        Assert.Equal(7, teams.Items.Select(i => i.Group).Distinct().Count());
+        Assert.InRange(teams.Items.GroupBy(i => i.Group).Max(g => g.Count()) - teams.Items.GroupBy(i => i.Group).Min(g => g.Count()), 0, 1);
+
+        teamsEngine.MarkRevealed();
+        var weighted = teamsEngine.Draw(new(0, 0, Kind: DrawKind.Weighted,
+            Entries: [new("small", Weight: 1), new("large", Weight: 2)]));
+        Assert.Equal("small", weighted.Items!.Single().Label);
     }
 
     [Fact]

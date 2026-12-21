@@ -42,6 +42,7 @@ internal static partial class Program
             Open(data);
             var expected = CheckConsole(args.Length > 1 ? args[1] : null);
             CheckKeyboard();
+            CheckModeConsole();
             window.Close();
             Pump(100);
             using (var store = new SqliteResultStore(data))
@@ -50,6 +51,8 @@ internal static partial class Program
                 Check(history.Count == 1 && history[0].Revealed && history[0].Numbers.SequenceEqual(expected),
                     "В реальной истории сохранён только один боевой тираж.");
             }
+            CheckPhotoRestart(Path.Combine(root.FullName, "PhotoData"));
+            CheckIntroOnOpen(root.FullName);
             var relocated = Path.Combine(root.FullName, "Проверка переноса", "Data");
             CopyData(data, relocated);
             Open(relocated);
@@ -60,6 +63,7 @@ internal static partial class Program
             window.Close();
             Pump(100);
             CheckRecovery(Path.Combine(root.FullName, "Recovery"));
+            CheckSessionSummary(root.FullName);
             CheckAudio(root.FullName);
             CheckScenes(root.FullName);
             if (args.Length > 1) CheckVideo(root.FullName, Path.GetFullPath(args[1]));

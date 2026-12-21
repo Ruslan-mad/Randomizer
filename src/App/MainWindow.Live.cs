@@ -1,7 +1,10 @@
 using System.Diagnostics;
+using System.IO;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Randomizer.Core;
 using Randomizer.Stage;
@@ -19,6 +22,108 @@ public partial class MainWindow
     private bool introBeforePractice;
     private bool queuedReveal;
     private long acceptAfter;
+    private int lastKindIndex;
+    private bool changingKind;
+    private static readonly Randomizer.Core.DrawKind[] Kinds = [DrawKind.Numbers, DrawKind.Numbers, DrawKind.Names, DrawKind.Photos, DrawKind.Tickets, DrawKind.Teams, DrawKind.Prizes, DrawKind.Weighted];
+    private readonly List<DrawEntry> photoEntries = [];
+
+    private void KindChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (loading || changingKind || KindBox.SelectedIndex < 0) return;
+        if (!practice && lastKindIndex >= 2 && CurrentEntryTextValid(lastKindIndex)) preferences.EntriesByKind[lastKindIndex.ToString()] = lastKindIndex == 3
+            ? string.Join("\n", photoEntries.Select(x => x.Label + "\t" + x.ImagePath)) : EntriesInput.Text;
+        changingKind = true;
+        if (KindBox.SelectedIndex == 0) CountBox.Text = "1";
+        else if (KindBox.SelectedIndex == 1 && CountBox.Value < 2) CountBox.Text = "2";
+        changingKind = false;
+        var kind = Kinds[KindBox.SelectedIndex];
+        if (state == Live.Ready) Frame.Kind = kind.ToString();
+        lastKindIndex = KindBox.SelectedIndex;
+        EntriesInput.Text = preferences.EntriesByKind.TryGetValue(lastKindIndex.ToString(), out var saved) && lastKindIndex != 3 ? saved : "";
+        if (lastKindIndex == 3)
+        {
+            photoEntries.Clear();
+            if (preferences.EntriesByKind.TryGetValue("3", out var photoSaved))
+                foreach (var row in photoSaved.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                { var parts = row.Split('\t', 2); if (parts.Length == 2 && ResolvePhoto(parts[1]) != null) photoEntries.Add(new DrawEntry(parts[0], parts[1])); }
+            PhotoList.ItemsSource = photoEntries.Select(x => x.Label).ToArray();
+        }
+        NumberOptions.Visibility = VisibleIf(kind == DrawKind.Numbers);
+        EntryOptions.Visibility = VisibleIf(kind != DrawKind.Numbers);
+        TeamsOptions.Visibility = VisibleIf(kind == DrawKind.Teams);
+        PrizeOptions.Visibility = VisibleIf(kind == DrawKind.Prizes);
+        ChoosePhotos.Visibility = VisibleIf(kind == DrawKind.Photos);
+        PhotoList.Visibility = RemovePhoto.Visibility = VisibleIf(kind == DrawKind.Photos);
+        EntriesInput.Visibility = VisibleIf(kind != DrawKind.Photos);
+        EntryHint.Text = kind switch
+        {
+            DrawKind.Photos => "Добавьте изображения. Подпись формируется из имени файла.",
+            DrawKind.Tickets => "Билеты — текстовые значения. Сохраняются префиксы и ведущие нули.",
+            DrawKind.Teams => "Введите участников по одному в строке. Все участники попадут в команды.",
+            DrawKind.Prizes => "Введите призы по одному в строке; укажите получателя.",
+            DrawKind.Weighted => "Имя и положительный целый вес: Имя | Вес. Один вариант на строку.",
+            _ => "Введите имена по одному в строке. Лимит — 100 строк, 80 символов на имя."
+        };
+        UpdateControls();
+        ScheduleSave();
+    }
+
+    private void ChoosePhotoFiles(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Filter = "Изображения|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp" };
+        if (dialog.ShowDialog(this) != true) return;
+        ImportPhotoFiles(dialog.FileNames);
+    }
+
+    private void ImportPhotoFiles(IEnumerable<string> files)
+    {
+        var allowed = new HashSet<string>([".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"], StringComparer.OrdinalIgnoreCase);
+        foreach (var source in files)
+        {
+            if (photoEntries.Count >= 100) break;
+            try
+            {
+                var folder = Path.Combine(dataPath, "Photos"); Directory.CreateDirectory(folder);
+                var extension = Path.GetExtension(source);
+                if (!allowed.Contains(extension)) continue;
+                var decoder = BitmapDecoder.Create(new Uri(Path.GetFullPath(source)), BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                if (decoder.Frames.Count == 0) continue;
+                using var input = File.OpenRead(source);
+                var hash = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
+                if (photoEntries.Any(x => x.ImagePath?.Contains(hash + extension, StringComparison.OrdinalIgnoreCase) == true)) continue;
+                var name = hash + extension.ToLowerInvariant();
+                var destination = Path.Combine(folder, name);
+                if (!File.Exists(destination)) File.Copy(source, destination);
+                var label = Path.GetFileNameWithoutExtension(source);
+                if (label.Length > 80) label = label[..80];
+                photoEntries.Add(new DrawEntry(label, Path.Combine("Photos", name)));
+            }
+            catch (Exception ex) { Report($"Пропущен файл {Path.GetFileName(source)}. {ex.Message}"); }
+        }
+        PhotoList.ItemsSource = null; PhotoList.ItemsSource = photoEntries.Select(x => x.Label).ToArray();
+        UpdateControls(); ScheduleSave();
+    }
+
+    private bool CurrentEntryTextValid(int index)
+    {
+        if (index == 3) return photoEntries.Count <= 100 && photoEntries.All(x => x.Label.Length is >= 1 and <= 80 && ResolvePhoto(x.ImagePath) != null);
+        var rows = EntriesInput.Text.Split(['\r','\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (rows.Length > 100) return false;
+        if (index == 7) return rows.All(row =>
+        {
+            var parts = row.Split('|', 2, StringSplitOptions.TrimEntries);
+            return parts.Length == 2 && parts[0].Length is >= 1 and <= 80 && int.TryParse(parts[1], out var weight) && weight > 0;
+        });
+        return rows.All(row => row.Length is >= 1 and <= 80);
+    }
+
+    private void RemoveSelectedPhoto(object sender, RoutedEventArgs e)
+    {
+        var index = PhotoList.SelectedIndex;
+        if (index < 0 || index >= photoEntries.Count) return;
+        photoEntries.RemoveAt(index); PhotoList.ItemsSource = null; PhotoList.ItemsSource = photoEntries.Select(x => x.Label).ToArray();
+        UpdateControls(); ScheduleSave();
+    }
 
     private bool CanEdit => state is Live.Ready or Live.Winner;
     private bool CanStart => CanEdit && !Frame.Blackout && Problem.Visibility != Visibility.Visible;
@@ -41,9 +146,11 @@ public partial class MainWindow
 
     private void RestoreWinner()
     {
+        Frame.SessionSummary = false;
         Frame.Numbers.Clear();
         Frame.Phase = ScenePhase.Ready;
         state = Live.Ready;
+        Frame.Kind = Kinds[Math.Clamp(KindBox.SelectedIndex, 0, Kinds.Length - 1)].ToString();
         if (engine.Snapshot.Current is { Revealed: true } result)
         {
             SetWinner(result, false);
@@ -53,23 +160,55 @@ public partial class MainWindow
 
     private DrawOptions ReadOptions()
     {
-        if (ToBox.Value < 0 || FromBox.Value < 0) throw new ArgumentException("Введите целые границы диапазона от 0 до 999 999 999.");
+        var kind = Kinds[Math.Clamp(KindBox.SelectedIndex, 0, Kinds.Length - 1)];
+        var numeric = kind == DrawKind.Numbers;
+        if (numeric && (ToBox.Value < 0 || FromBox.Value < 0)) throw new ArgumentException("Введите целые границы диапазона от 0 до 999 999 999.");
         if (UseCountdown.IsChecked == true && CountdownBox.Value is < 1 or > 3600)
             throw new ArgumentException("Обратный отсчёт должен быть от 1 до 3 600 секунд.");
         var timed = ModeBox.SelectedIndex == 0;
         if (timed && DurationBox.Value is < 1 or > 86400)
             throw new ArgumentException("Время вращения должно быть от 1 до 86 400 секунд.");
         int[]? manual = null;
-        if (practice && ManualOverride.IsChecked == true)
+        if (numeric && practice && ManualOverride.IsChecked == true)
         {
             var fields = ManualInput.Text.Split([' ', ',', ';', '\t'], StringSplitOptions.RemoveEmptyEntries);
             if (fields.Any(s => !int.TryParse(s, out _)))
                 throw new ArgumentException("Введите тестовые номера через пробел или запятую.");
             manual = fields.Select(int.Parse).ToArray();
         }
-        return new DrawOptions(FromBox.Value, ToBox.Value, CountBox.Value, NoRepeatsBox.IsChecked == true,
+        IReadOnlyList<DrawEntry>? entries = null;
+        string? participant = null;
+        if (kind != DrawKind.Numbers)
+        {
+            var rows = EntriesInput.Text.Split(['\r','\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (kind == DrawKind.Photos)
+            {
+                if (photoEntries.Count is < 1 or > 100) throw new ArgumentException("Добавьте от 1 до 100 фотографий.");
+                entries = photoEntries.ToArray();
+            }
+            else
+            {
+            if (rows.Length is < 1 or > 100) throw new ArgumentException("Введите от 1 до 100 строк.");
+            var list = new List<DrawEntry>();
+            foreach (var raw in rows)
+            {
+                var label = raw; var weight = 1;
+                if (kind == DrawKind.Weighted)
+                {
+                    var parts = raw.Split('|', 2, StringSplitOptions.TrimEntries);
+                    if (parts.Length != 2 || !int.TryParse(parts[1], out weight) || weight < 1) throw new ArgumentException("Для взвешенного выбора используйте «Имя | положительный вес».");
+                    label = parts[0];
+                }
+                if (label.Length is < 1 or > 80) throw new ArgumentException("Имя должно содержать от 1 до 80 символов.");
+                list.Add(new DrawEntry(label, null, weight));
+            }
+            entries = list;
+            }
+            if (kind == DrawKind.Prizes) { participant = ParticipantInput.Text.Trim(); if (participant.Length is < 1 or > 80) throw new ArgumentException("Укажите имя получателя (до 80 символов)."); }
+        }
+        return new DrawOptions(numeric ? FromBox.Value : 0, numeric ? ToBox.Value : 0, numeric ? CountBox.Value : 1, NoRepeatsBox.IsChecked == true,
             DigitsBox.Value, (string)AnimationBox.SelectedItem, timed ? DrawMode.Timed : DrawMode.Manual,
-            timed ? TimeSpan.FromSeconds(DurationBox.Value) : null, practice, manual);
+            timed ? TimeSpan.FromSeconds(DurationBox.Value) : null, practice, numeric ? manual : null, kind, entries, TeamCountBox.Value, participant);
     }
 
     private void ValidateOptions()
@@ -104,6 +243,7 @@ public partial class MainWindow
         var active = running || counting;
         var black = Frame.Blackout;
         var editable = CanEdit;
+        var numeric = KindBox.SelectedIndex < 2;
         var accent = ColorOf("AccentBrush");
         var amber = ColorOf("AmberBrush");
         var ink = ColorOf("Ink");
@@ -123,10 +263,19 @@ public partial class MainWindow
         SessionButton.IsEnabled = ClearButton.IsEnabled = editable && !practice;
         TimeOptions.Visibility = VisibleIf(ModeBox.SelectedIndex == 0);
         CountdownBox.IsEnabled = UseCountdown.IsChecked == true;
-        LayoutOptions.Visibility = VisibleIf(CountBox.Value > 1);
+        LayoutOptions.Visibility = VisibleIf(numeric && CountBox.Value > 1);
+        NoRepeatsBox.Visibility = VisibleIf(KindBox.SelectedIndex != 5);
+        NumbersHeader.Visibility = VisibleIf(numeric);
+        ManualOverride.Visibility = VisibleIf(practice && numeric);
+        ManualInput.Visibility = VisibleIf(practice && numeric && ManualOverride.IsChecked == true);
+        CountBox.IsEnabled = editable;
+        EntriesInput.IsEnabled = editable;
+        ParticipantInput.IsEnabled = editable;
+        TeamCountBox.IsEnabled = editable;
+        ChoosePhotos.IsEnabled = editable;
         ProgressRow.Visibility = VisibleIf(running && options?.Mode == DrawMode.Timed);
         if (!active) TimeLeft.Text = "";
-        IntroButton.IsEnabled = editable || state == Live.Replay;
+        IntroButton.IsEnabled = editable || state == Live.Replay || active || state == Live.Revealing;
         IntroButton.BorderBrush = Frame.ShowIntro ? accent : ColorOf("Stroke");
         IntroLabel.Text = Frame.ShowIntro ? "Скрыть заставку" : "Заставка";
         BlackLabel.Text = black ? "Вернуть сцену" : "Чёрный экран";
@@ -144,6 +293,7 @@ public partial class MainWindow
             Live.Replay => "Повтор показа",
             _ => "Предпросмотр"
         };
+        if (state == Live.Replay && Frame.SessionSummary) status = "Итоги сессии";
         if (Frame.ShowIntro) status = state == Live.Replay ? "Повтор · заставка" : "На экране — заставка";
         PreviewState.Text = black ? active ? status + " · экран скрыт" : "Чёрный экран" : status;
         ActionLabel.Text = state switch
@@ -156,6 +306,7 @@ public partial class MainWindow
             Live.Replay => "Завершить повтор",
             _ => practice ? "Пробный запуск" : "Старт"
         };
+        if (state == Live.Replay && Frame.SessionSummary) ActionLabel.Text = "Завершить показ";
         ActionIcon.Data = Geometry.Parse(active || state == Live.Replay ? "M0 0 H21 V21 H0 Z" : "M0 0 L24 13 0 26 4 13 Z");
         StartButton.Background = active ? new SolidColorBrush(Color.FromRgb(255, 74, 78)) : practice ? amber : accent;
         StartButton.Foreground = active ? Brushes.White : ColorOf("BgBrush");
@@ -170,7 +321,7 @@ public partial class MainWindow
     private void RunCommand(object sender, RoutedEventArgs e)
     {
         if (closing || Environment.TickCount64 < acceptAfter || !CanRun) return;
-        acceptAfter = Environment.TickCount64 + 230;
+        acceptAfter = Environment.TickCount64 + 90;
         Shell.Focus();
         try
         {
@@ -216,6 +367,10 @@ public partial class MainWindow
             Report("Запуск отменён. Не удалось сохранить настройки в Data. Проверьте права и свободное место.");
             return;
         }
+        Frame.Kind = options.Kind.ToString();
+        Frame.Candidates = options.Kind == DrawKind.Numbers ? [] : engine.AvailableEntries(options)
+            .Select(x => new SceneItem(x.Label, ResolvePhoto(x.ImagePath), null)).ToArray();
+        Frame.Results = [];
         Frame.ShowIntro = false;
         Frame.Count = options.Count;
         Frame.Digits = options.Digits;
@@ -291,11 +446,6 @@ public partial class MainWindow
                     UpdateControls();
                 }
             }
-            else if (state == Live.Revealing && elapsed.ElapsedMilliseconds >= 420)
-            {
-                pulse.Stop();
-                SetWinner(engine.Snapshot.Current!, Celebrate.IsChecked == true);
-            }
         }
         catch (Exception ex) { pulse.Stop(); Report(ex.Message); UpdateControls(); }
     }
@@ -304,9 +454,9 @@ public partial class MainWindow
     {
         pulse.Stop();
         sound.Stop();
-        Frame.Phase = ScenePhase.Ready;
         if (engine.Snapshot.Phase == DrawPhase.SaveFailed)
         {
+            Frame.Phase = ScenePhase.Ready;
             state = Live.SaveFailed;
             return;
         }
@@ -317,23 +467,34 @@ public partial class MainWindow
     {
         state = Live.Revealing;
         Frame.ShowIntro = false;
-        Frame.Phase = ScenePhase.Ready;
-        elapsed.Restart();
-        pulse.Start();
+        SetWinner(engine.Snapshot.Current!, Celebrate.IsChecked == true);
     }
 
     private void SetWinner(DrawResult result, bool celebrate)
     {
-        Frame.Phase = ScenePhase.Ready;
+        Frame.Kind = result.Kind.ToString();
         Frame.Animation = (string)AnimationBox.SelectedItem;
         Frame.Digits = result.Digits;
         Frame.Count = result.Numbers.Count;
         Frame.GridLayout = LayoutBox.SelectedIndex == 1;
         Frame.Numbers.Clear();
         foreach (var n in result.Numbers) Frame.Numbers.Add(n);
+        Frame.Results = result.Items?.Select(x => new SceneItem(x.Label, ResolvePhoto(x.ImagePath), x.Group)).ToArray() ?? [];
         Frame.Celebration = celebrate;
         Frame.Phase = ScenePhase.Winner;
         preview.InvalidateVisual();
+    }
+
+    private string? ResolvePhoto(string? relative)
+    {
+        if (string.IsNullOrWhiteSpace(relative)) return null;
+        try
+        {
+            var root = Path.GetFullPath(Path.Combine(dataPath, "Photos"));
+            var path = Path.GetFullPath(Path.Combine(dataPath, relative));
+            return path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && File.Exists(path) ? path : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or System.Security.SecurityException) { return null; }
     }
 
     // Only the visible TV (or the operator preview if no TV is open) can acknowledge a result.
