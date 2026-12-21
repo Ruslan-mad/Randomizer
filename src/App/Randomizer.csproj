@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Randomizer.ico</ApplicationIcon>
+    <Version>1.1.0</Version>
+    <GitHubRepository Condition="'$(GitHubRepository)' == ''">Ruslan-mad/Randomizer</GitHubRepository>
+    <AssemblyTitle>Рандомайзер</AssemblyTitle>
+    <Product>Рандомайзер</Product>
+    <Description>Пульт и экран зрителей для розыгрышей на мероприятиях</Description>
+    <Company>Рандомайзер</Company>
+    <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>Randomizer</AssemblyName><RootNamespace>Randomizer</RootNamespace>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier><SelfContained>true</SelfContained>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(GitHubRepository)' != ''">
+    <AssemblyMetadata Include="GitHubRepository" Value="$(GitHubRepository)"/>
+  </ItemGroup>
+  <ItemGroup><Resource Include="Randomizer.ico" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../Core/Core.csproj" /><ProjectReference Include="../Stage/Stage.csproj" /></ItemGroup>
+</Project>

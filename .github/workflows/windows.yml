@@ -1,0 +1,122 @@
+name: Windows
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    if: github.event.deleted != true
+    runs-on: windows-latest
+    timeout-minutes: 25
+    outputs:
+      commit: ${{ steps.package.outputs.commit }}
+    env:
+      UPDATE_SOURCE: ${{ github.repository == 'Ruslan-mad/Randomizer' && github.repository || '' }}
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Выбор .NET SDK 10
+        run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+      - name: Сборка решения
+        run: dotnet build Randomizer.slnx -c Release -warnaserror "-p:GitHubRepository=$env:UPDATE_SOURCE"
+      - name: Модульные тесты
+        run: dotnet test tests/Core.Tests -c Release --no-build
+      - name: Проверка пульта и сцены
+        run: dotnet run --project tests/Smoke -c Release --no-build -- artifacts/screens
+      - name: Сборка и проверка ZIP
+        id: package
+        run: |
+          $params = @{ OutputRoot = 'artifacts/package' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $params.Tag = $env:GITHUB_REF_NAME }
+          ./scripts/Portable.ps1 -Step Build @params -GitHubRepository $env:UPDATE_SOURCE
+          ./scripts/Portable.ps1 -Step Archive @params
+          ./scripts/Portable.ps1 -Step Verify @params
+          "commit=$(git rev-parse HEAD)" >> $env:GITHUB_OUTPUT
+      - name: Передача проверенного выпуска
+        if: github.ref_type == 'tag' && github.repository == 'Ruslan-mad/Randomizer'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portable
+          path: |
+            artifacts/package/*.zip
+            artifacts/package/*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag' && github.repository == 'Ruslan-mad/Randomizer'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: portable
+          path: package
+      - name: Загрузка в черновик, проверка и публикация
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Требуется стабильный тег vX.Y.Z.' }
+          $repo = $env:GITHUB_REPOSITORY
+          $name = "Randomizer-$($tag.Substring(1))-win-x64.zip"
+          $archive = Get-Item -LiteralPath "package/$name"
+          $checksum = Get-Item -LiteralPath "package/$name.sha256"
+          $sha = (Get-FileHash $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ([IO.File]::ReadAllText($checksum.FullName).TrimEnd() -cne "$sha  $name") {
+            throw 'Контрольная сумма ZIP не совпала.'
+          }
+          if ((gh api "repos/$repo/commits/$tag" --jq .sha) -cne $env:BUILD_COMMIT) {
+            throw 'Тег изменился после сборки.'
+          }
+          $title = "Рандомайзер $tag"
+          $notes = "Портативная версия для Windows 10 и 11 x64. Распакуйте $name и запустите Randomizer.exe. При обновлении сохраните папку Data."
+          $id = gh api "repos/$repo/releases" -X POST -f "tag_name=$tag" -f "name=$title" -f "body=$notes" -F draft=true --jq .id
+          if ($id -notmatch '^[0-9]+$') { throw 'GitHub не подтвердил создание черновика.' }
+          foreach ($file in $archive, $checksum) {
+            $uri = "https://uploads.github.com/repos/$repo/releases/$id/assets?name=$($file.Name)"
+            $type = if ($file.Name -ceq $name) { 'application/zip' } else { 'text/plain' }
+            Invoke-RestMethod -Uri $uri -Method Post -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } `
+              -InFile $file.FullName -ContentType $type -MaximumRedirection 0 | Out-Null
+          }
+          $draft = gh api "repos/$repo/releases/$id" | ConvertFrom-Json
+          if (!$draft.draft -or $draft.prerelease -or $draft.tag_name -cne $tag -or $draft.assets.Count -ne 2) {
+            throw 'Черновик выпуска не прошёл проверку.'
+          }
+          foreach ($file in $archive, $checksum) {
+            $remote = @($draft.assets | Where-Object name -CEQ $file.Name)
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash
+            if ($remote.Count -ne 1 -or $remote[0].state -ne 'uploaded' -or
+                $remote[0].size -ne $file.Length -or $remote[0].digest -ne "sha256:$hash") {
+              throw "GitHub не подтвердил содержимое $($file.Name). Выпуск оставлен в черновиках."
+            }
+          }
+          gh api "repos/$repo/releases/$id" -X PATCH -F draft=false --jq .html_url

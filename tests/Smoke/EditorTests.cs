@@ -1,0 +1,100 @@
+using System.IO;
+using System.Windows.Controls;
+using Randomizer.Stage;
+
+namespace Smoke;
+
+internal static partial class Program
+{
+    private static void CheckEditor(string? videoPath)
+    {
+        var c = Preview.Controller;
+        var editor = (AppearanceEditorControl)Field<ContentControl>("EditorPage").Content;
+        var draw = c.Design(StageScene.Draw);
+        var intro = c.Design(StageScene.Intro);
+        void Press(string caption) => Click(Descendants<Button>(editor).Single(b =>
+            b.Content is string text && text.Trim().EndsWith(caption, StringComparison.Ordinal)));
+        void Icon(string tip) => Click(Descendants<Button>(editor).Single(b => b.ToolTip as string == tip));
+        Press("Заставка");
+        Capture("12-intro-editor");
+        Check(!Frame.ShowIntro, "Выбор заставки в редакторе не меняет эфир.");
+        Press("Розыгрыш");
+        Press("Заголовок");
+        Capture("13-text-editor");
+        var heading = Descendants<TextBox>(editor).Single(t => t.AcceptsReturn);
+        heading.Text = "Мой розыгрыш";
+        Check(c.GetLayers(StageScene.Draw).Any(l => l.Text == heading.Text), "Редактор передаёт правку заголовка в сцену.");
+        Icon("Отменить • Ctrl+Z");
+        Check(c.Design(StageScene.Draw) == draw, "Кнопка отмены восстановила сцену.");
+        Press("Сохранить шаблон");
+        Press("Сохранить");
+        Check(c.Templates.Count == 1, "Шаблон создан в менеджере.");
+        Icon("Дублировать");
+        Press("Сохранить");
+        Check(c.Templates.Count == 2, "Создана копия шаблона.");
+        Capture("14-templates");
+        Click(Descendants<Button>(editor).First(b => b.ToolTip as string == "Переименовать"));
+        Descendants<TextBox>(editor).Single().Text = "Праздничный вечер";
+        Press("Сохранить");
+        Check(c.Templates[0].Name == "Праздничный вечер", "Шаблон переименован.");
+        while (c.Templates.Count > 0)
+        {
+            Click(Descendants<Button>(editor).First(b => b.ToolTip as string == "Удалить"));
+            Press("Удалить");
+        }
+        Check(c.Templates.Count == 0, "Пользовательские шаблоны удалены.");
+        Press("К редактору");
+        if (videoPath != null)
+        {
+            string relative = Wait(c.ImportAsync(Path.GetFullPath(videoPath)));
+            if (!Wait(c.PrepareVideo(StageScene.Draw, relative))) throw new InvalidOperationException(c.Error);
+            var style = draw.Style with { File = relative, Background = Backdrop.Video, Dim = .35 };
+            c.Apply(StageScene.Draw, draw with { Style = style });
+            Press("Фон");
+            Pump(380);
+            Capture("11-video-editor");
+            Press("Пауза");
+            Check(c.Paused(style), "Пауза в редакторе управляет общим плеером.");
+            Icon("Отменить • Ctrl+Z");
+        }
+        Check(c.Design(StageScene.Draw) == draw && c.Design(StageScene.Intro) == intro &&
+              Frame.Numbers.Count == 0, "Редактор вернул обе сцены без запуска тиража.");
+        CheckAppearanceRecovery(c.DataPath);
+    }
+
+    private static void CheckAppearanceRecovery(string root)
+    {
+        var source = Path.Combine(root, "Первое оформление");
+        var moved = Path.Combine(root, "Перенос оформления");
+        string logo;
+        using (var controller = new AppearanceController(source))
+        {
+            logo = Wait(controller.ImportAsync(Path.Combine(screens, "07-editor.png")));
+            var layer = new StageLayer(Guid.NewGuid(), "Логотип", "Logo", logo, 958, 258, 240, 135);
+            controller.SetLayer(StageScene.Intro, layer);
+            Check(controller.Flush(), "Оформление с логотипом сохранено.");
+            controller.NudgeStep = 12;
+            Check(controller.Flush(), "Обновление не уничтожило предыдущую копию оформления.");
+        }
+        Directory.Move(source, moved);
+        using (var restored = new AppearanceController(moved))
+        {
+            Check(!Path.IsPathRooted(logo) && restored.Image(logo).PixelWidth > 100 && restored.Error == null &&
+                restored.GetLayers(StageScene.Intro).Last().Text == logo && restored.NudgeStep == 12,
+                "Сцена, логотип и шаг стрелок доступны после перемещения Data.");
+        }
+        string settings = Path.Combine(moved, "appearance.json");
+        string backup = File.ReadAllText(settings + ".bak");
+        File.WriteAllText(settings, "{");
+        using (var repair = new AppearanceController(moved))
+        {
+            Check(repair.RecoveryAvailable && repair.Error != null && File.ReadAllText(settings) == "{",
+                "Повреждённые настройки оформления сохранены до решения о восстановлении.");
+            repair.RestoreBackup();
+            Check(repair.Error == null && repair.GetLayers(StageScene.Intro).Last().Text == logo &&
+                File.ReadAllText(settings + ".bak") == backup &&
+                File.ReadAllText(Directory.GetFiles(moved, "*.corrupt").Single()) == "{",
+                "Восстановлены сцены. Исходный файл и рабочая копия сохранены.");
+        }
+    }
+}

@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/App/Randomizer.csproj" />
+    <Project Path="src/Core/Core.csproj" />
+    <Project Path="src/Stage/Stage.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Core.Tests/Core.Tests.csproj" />
+    <Project Path="tests/Smoke/Smoke.csproj" />
+  </Folder>
+</Solution>

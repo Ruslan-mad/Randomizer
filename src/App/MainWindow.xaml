@@ -1,0 +1,393 @@
+<Window x:Class="Randomizer.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Randomizer"
+ Title="Рандомайзер" Icon="/Randomizer;component/Randomizer.ico" Width="1366" Height="768" MinWidth="780" MinHeight="460"
+ WindowStartupLocation="CenterScreen" WindowStyle="None" Background="{StaticResource BgBrush}"
+ Foreground="{StaticResource Ink}" FontFamily="Segoe UI" FontSize="19" UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
+ <WindowChrome.WindowChrome>
+  <WindowChrome CaptionHeight="0" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+ </WindowChrome.WindowChrome>
+ <Window.Resources>
+  <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource Bare}">
+   <Setter Property="Padding" Value="16,0"/><Setter Property="Margin" Value="3,0"/>
+   <Setter Property="FontSize" Value="20"/><Setter Property="Foreground" Value="#D4D6D9"/>
+   <Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="0,3"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="0" Background="Transparent">
+     <Border x:Name="Underline" BorderThickness="0,0,0,4" BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
+      <ContentPresenter VerticalAlignment="Center" Margin="0,3,0,0"/>
+     </Border>
+    </Border>
+    <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource AccentBrush}"/></Trigger></ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Section" TargetType="Button" BasedOn="{StaticResource Bare}">
+   <Setter Property="Padding" Value="18,12"/><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Margin" Value="0,3"/>
+  </Style>
+ </Window.Resources>
+ <Border x:Name="ChromeFrame" Background="{StaticResource BgBrush}" BorderThickness="1" BorderBrush="#404549">
+  <Grid x:Name="Shell" Focusable="True">
+   <Grid.LayoutTransform><ScaleTransform x:Name="Scale"/></Grid.LayoutTransform>
+   <Grid.RowDefinitions><RowDefinition Height="51"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+   <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource LineBrush}" MouseLeftButtonDown="DragTitle" Background="#191B1D">
+    <DockPanel>
+     <StackPanel Orientation="Horizontal" Margin="25,0,14,0">
+      <Path Stroke="{StaticResource AccentBrush}" StrokeThickness="2.5" StrokeLineJoin="Round" StrokeEndLineCap="Round" Data="M0 5 H5 C13 5 15 21 23 21 H29 M24 16 L29 21 24 26 M0 21 H5 C13 21 15 5 23 5 H29 M24 0 L29 5 24 10" VerticalAlignment="Center" Margin="0,0,15,0"/>
+      <TextBlock Text="Рандомайзер" FontSize="23" FontWeight="SemiBold"/>
+      <Border Width="1" Height="25" Background="{StaticResource Stroke}" Margin="25,0,0,0"/>
+     </StackPanel>
+     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+      <Button x:Name="DisplayButton" Click="DisplaySettings" Style="{StaticResource Bare}" ToolTip="Настройки экрана">
+       <StackPanel Orientation="Horizontal">
+        <Ellipse x:Name="Connected" Width="9" Height="9" Fill="{StaticResource MutedBrush}" Margin="0,0,15,0"/>
+        <TextBlock Style="{StaticResource Icon}" Text="&#xE7F4;" Margin="0,0,10,0" FontSize="19"/>
+        <TextBlock x:Name="DisplayName" FontSize="16" MaxWidth="225" TextTrimming="CharacterEllipsis"/>
+       </StackPanel>
+      </Button>
+      <Border Width="1" Height="24" Background="{StaticResource LineBrush}" Margin="9,0"/>
+      <Grid>
+       <Button x:Name="SettingsButton" Style="{StaticResource GlyphButton}" Content="&#xE713;" Click="DisplaySettings" ToolTip="Настройки"/>
+       <Ellipse x:Name="UpdateIndicator" Visibility="Collapsed" Width="11" Height="11" Fill="{StaticResource AccentBrush}" Stroke="{StaticResource BgBrush}" StrokeThickness="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,3,0" IsHitTestVisible="False"/>
+      </Grid>
+      <Border Width="1" Height="24" Background="{StaticResource LineBrush}" Margin="9,0"/>
+      <Button Style="{StaticResource GlyphButton}" FontSize="15" Content="&#xE921;" Click="Minimize" ToolTip="Свернуть"/>
+      <Button x:Name="MaxButton" Style="{StaticResource GlyphButton}" FontSize="15" Content="&#xE922;" Click="Maximize" ToolTip="Развернуть или восстановить"/>
+      <Button Style="{StaticResource GlyphButton}" FontSize="16" Content="&#xE8BB;" Click="Quit" ToolTip="Закрыть" Width="48"/>
+     </StackPanel>
+     <StackPanel Orientation="Horizontal">
+      <Button x:Name="DrawTab" Style="{StaticResource Nav}" Content="Розыгрыш" Click="SwitchPage"/>
+      <Button x:Name="EditorTab" Style="{StaticResource Nav}" Content="Оформление" Click="SwitchPage"/>
+      <Button x:Name="HistoryTab" Style="{StaticResource Nav}" Content="История" Click="SwitchPage"/>
+     </StackPanel>
+    </DockPanel>
+   </Border>
+   <StackPanel Grid.Row="1">
+    <Border x:Name="AwayStatus" Visibility="Collapsed" Background="#263D37" Padding="16,4">
+     <DockPanel><Button DockPanel.Dock="Right" Padding="12,4" Style="{StaticResource Bare}" Content="К розыгрышу" Click="BackToDraw"/>
+      <TextBlock x:Name="AwayText" FontSize="16" Foreground="{StaticResource AccentBrush}"/>
+     </DockPanel>
+    </Border>
+    <Border x:Name="Notice" Visibility="Collapsed" Background="#513522" Padding="16,4">
+     <DockPanel><Button DockPanel.Dock="Right" Style="{StaticResource GlyphButton}" Content="&#xE8BB;" FontSize="15" Click="Dismiss"/>
+      <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="78" Focusable="False">
+       <TextBlock x:Name="NoticeText" Foreground="#FFE2C2" TextWrapping="Wrap" FontSize="16"/>
+      </ScrollViewer>
+     </DockPanel>
+    </Border>
+    <Border x:Name="TestFlag" Visibility="Collapsed" Background="{StaticResource AmberBrush}" Padding="18,5">
+     <DockPanel TextElement.Foreground="#171306">
+      <TextBlock FontWeight="Bold" Text="РЕПЕТИЦИЯ" Margin="0,0,18,0"/>
+      <TextBlock Text="Результаты не сохраняются" FontSize="17"/>
+     </DockPanel>
+    </Border>
+   </StackPanel>
+   <Grid Grid.Row="2" x:Name="DrawPage">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="365"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Border x:Name="LeftPanel" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0">
+     <ScrollViewer VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly" Focusable="False">
+      <StackPanel x:Name="OptionsPanel" Margin="25,17,21,19">
+       <StackPanel.Resources>
+        <Style x:Key="OptionsDivider" TargetType="Border" BasedOn="{StaticResource Divider}">
+         <Style.Triggers>
+          <DataTrigger Binding="{Binding Visibility,ElementName=LayoutOptions}" Value="Visible"><Setter Property="Margin" Value="0,10"/></DataTrigger>
+          <DataTrigger Binding="{Binding Visibility,ElementName=TestFlag}" Value="Visible"><Setter Property="Margin" Value="0,8"/></DataTrigger>
+         </Style.Triggers>
+        </Style>
+       </StackPanel.Resources>
+       <StackPanel x:Name="Controls">
+        <DockPanel Margin="0,0,0,10">
+         <Button x:Name="CollapseNumbers" DockPanel.Dock="Right" Style="{StaticResource GlyphButton}" Content="&#xE70D;" FontSize="17" Click="ToggleNumbers" ToolTip="Свернуть или развернуть диапазон"/>
+         <TextBlock Style="{StaticResource Heading}" Text="Числа"/>
+        </DockPanel>
+        <StackPanel x:Name="NumberOptions">
+         <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="21"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <StackPanel><TextBlock Text="От" Margin="0,0,0,6"/><local:NumberField x:Name="FromBox" Height="41"/></StackPanel>
+          <StackPanel Grid.Column="2"><TextBlock Text="До" Margin="0,0,0,6"/><local:NumberField x:Name="ToBox" Height="41"/></StackPanel>
+         </Grid>
+         <DockPanel Margin="0,17,0,0"><local:NumberField DockPanel.Dock="Right" x:Name="CountBox" Horizontal="True" Width="145" Minimum="1" Maximum="100"/><TextBlock Text="Количество"/></DockPanel>
+         <DockPanel x:Name="LayoutOptions" Margin="0,10,0,0"><ComboBox x:Name="LayoutBox" DockPanel.Dock="Right" Width="145"/><TextBlock Text="Раскладка"/></DockPanel>
+         <CheckBox x:Name="NoRepeatsBox" Content="Без повторов" Margin="0,16,0,0" ToolTip="Исключить номера, выпавшие в этой сессии"/>
+        </StackPanel>
+        <Border Style="{StaticResource OptionsDivider}"/>
+        <TextBlock Text="Анимация" FontWeight="SemiBold" FontSize="21" Margin="0,0,0,9"/>
+        <ComboBox x:Name="AnimationBox" Height="40"/>
+        <DockPanel Margin="0,13,0,0"><ComboBox x:Name="ModeBox" DockPanel.Dock="Right" Width="171"/><TextBlock Text="Остановка"/></DockPanel>
+        <DockPanel x:Name="TimeOptions" Margin="0,10,0,0">
+         <local:NumberField x:Name="DurationBox" DockPanel.Dock="Right" Width="118" Suffix="с" Minimum="1" Maximum="86400"/>
+         <TextBlock Text="Время"/>
+        </DockPanel>
+        <DockPanel Margin="0,10,0,0">
+         <local:NumberField x:Name="CountdownBox" DockPanel.Dock="Right" Width="102" Suffix="с" Minimum="1" Maximum="3600"/>
+         <CheckBox x:Name="UseCountdown" Content="Обратный отсчёт" FontSize="17" Margin="0,0,8,0"/>
+        </DockPanel>
+       </StackPanel>
+       <Border Style="{StaticResource OptionsDivider}"/>
+       <DockPanel>
+        <CheckBox x:Name="SoundBox" DockPanel.Dock="Right"/>
+        <Button Style="{StaticResource Bare}" HorizontalAlignment="Left" Padding="0,2,9,2" Click="SoundSettings" ToolTip="Настройки звука">
+         <StackPanel Orientation="Horizontal"><TextBlock FontSize="21" FontWeight="SemiBold" Text="Звук"/><TextBlock Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="13" Margin="10,4,0,0" Foreground="{StaticResource MutedBrush}"/></StackPanel>
+        </Button>
+       </DockPanel>
+       <DockPanel Margin="0,12,0,0">
+        <Button x:Name="Speaker" Style="{StaticResource GlyphButton}" Content="&#xE767;" Padding="0,3,9,3" Click="Mute" ToolTip="Включить или выключить звук"/>
+        <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"/>
+       </DockPanel>
+       <Border Style="{StaticResource OptionsDivider}"/>
+       <CheckBox x:Name="RehearsalBox" Content="Репетиция" FontWeight="SemiBold" FontSize="21" Background="{StaticResource AmberBrush}" Click="ToggleTest"/>
+      </StackPanel>
+     </ScrollViewer>
+    </Border>
+    <Grid x:Name="LiveArea" Grid.Column="1" Margin="19,0,21,0">
+     <Grid.RowDefinitions><RowDefinition Height="53"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="71"/></Grid.RowDefinitions>
+     <DockPanel>
+      <Button x:Name="FullPreview" DockPanel.Dock="Right" Style="{StaticResource GlyphButton}" Content="&#xE740;" Click="ZoomPreview" ToolTip="Развернуть предпросмотр"/>
+      <Button x:Name="BlackButton" DockPanel.Dock="Right" Style="{StaticResource Bare}" Click="Blackout" ToolTip="Скрыть сцену, не прерывая текущий тираж">
+       <StackPanel Orientation="Horizontal"><Border Width="20" Height="14" Background="Black" BorderThickness="1" BorderBrush="#A6A9AB" CornerRadius="2" Margin="0,0,9,0"/>
+        <TextBlock x:Name="BlackLabel" Text="Чёрный экран" FontSize="16"/></StackPanel>
+      </Button>
+      <TextBlock x:Name="TimeLeft" DockPanel.Dock="Right" Margin="0,0,22,0" FontSize="18"/>
+      <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="{StaticResource AccentBrush}" Margin="0,1,11,0"/>
+      <TextBlock x:Name="PreviewState" Style="{StaticResource Heading}" TextTrimming="CharacterEllipsis"/>
+     </DockPanel>
+     <Border Grid.Row="1" x:Name="PreviewBorder" Background="#080909" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" ClipToBounds="True">
+      <ContentControl x:Name="PreviewHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+     </Border>
+     <DockPanel x:Name="ProgressRow" Grid.Row="2" Margin="0,8,0,-7">
+      <TextBlock x:Name="Percent" DockPanel.Dock="Right" FontSize="16" Width="60" TextAlignment="Right"/>
+      <Border Background="#484E52" Height="6" CornerRadius="3"><Border x:Name="Progress" Background="{StaticResource AccentBrush}" CornerRadius="3" RenderTransformOrigin="0,0.5">
+       <Border.RenderTransform><ScaleTransform x:Name="ProgressScale"/></Border.RenderTransform>
+      </Border></Border>
+     </DockPanel>
+     <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" MaxHeight="82" Focusable="False">
+      <TextBlock x:Name="Problem" Margin="0,8,0,0" FontSize="16" Foreground="#FFBF77" TextWrapping="Wrap"/>
+     </ScrollViewer>
+     <Grid Grid.Row="4" Margin="0,18,0,18" Height="60">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="233"/><ColumnDefinition Width="18"/><ColumnDefinition/><ColumnDefinition Width="18"/><ColumnDefinition Width="88"/></Grid.ColumnDefinitions>
+      <Button x:Name="IntroButton" Click="Intro" Padding="6,0">
+       <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" Margin="0,0,12,0" FontSize="25"/><TextBlock x:Name="IntroLabel" Text="Заставка"/></StackPanel>
+      </Button>
+      <Button AutomationProperties.Name="{Binding Text,ElementName=ActionLabel}" x:Name="StartButton" Grid.Column="2" Style="{StaticResource Action}" Click="RunCommand" Focusable="False" Padding="6,0">
+       <Viewbox StretchDirection="DownOnly">
+        <StackPanel Orientation="Horizontal">
+         <Path x:Name="ActionIcon" Data="M 0 0 L 24 13 0 26 4 13 Z" Fill="{Binding Foreground,ElementName=StartButton}" VerticalAlignment="Center" Margin="0,0,18,0"/>
+         <TextBlock x:Name="ActionLabel" FontSize="28" FontWeight="Bold" Text="Старт"/>
+         <Border x:Name="KeyBorder" BorderBrush="{Binding Foreground,ElementName=StartButton}" BorderThickness="1" CornerRadius="4" Margin="24,0,0,0" VerticalAlignment="Center" Padding="10,2">
+          <TextBlock x:Name="KeyLabel" FontSize="15" FontWeight="Normal"/>
+         </Border>
+        </StackPanel>
+       </Viewbox>
+      </Button>
+      <Button Grid.Column="4" x:Name="TVButton" FontFamily="Segoe MDL2 Assets" FontSize="27" Content="&#xE7F4;" Click="ToggleScreen"/>
+     </Grid>
+     <Border Grid.Row="5" BorderThickness="0,1,0,0" BorderBrush="{StaticResource LineBrush}">
+      <Grid>
+       <DockPanel x:Name="RecentPane">
+        <Button x:Name="ReplayLast" DockPanel.Dock="Right" Style="{StaticResource GlyphButton}" Content="&#xE72C;" Click="RepeatLast" ToolTip="Повторить последний показ"/>
+        <TextBlock Text="Последние номера" FontSize="20"/>
+        <Border Width="1" Height="29" Margin="25,0" Background="{StaticResource LineBrush}"/>
+        <StackPanel x:Name="RecentNumbers" Orientation="Horizontal" ClipToBounds="True"/>
+       </DockPanel>
+       <DockPanel x:Name="TestPane">
+        <Button DockPanel.Dock="Right" Padding="12,7" VerticalAlignment="Center" Content="Выйти из репетиции" FontSize="16" Click="LeaveTest"/>
+        <Button x:Name="ReplayTest" DockPanel.Dock="Right" Style="{StaticResource GlyphButton}" Content="&#xE72C;" Margin="0,0,10,0" Click="RepeatLast" ToolTip="Повторить пробный показ"/>
+        <CheckBox x:Name="ManualOverride" Content="Задать вручную" Margin="0,0,16,0"/>
+        <TextBlock DockPanel.Dock="Left" Text="Тестовые номера" Foreground="{StaticResource MutedBrush}" Margin="0,0,14,0"/><TextBox MinWidth="150" x:Name="ManualInput" VerticalAlignment="Center" Margin="0,0,14,0" ToolTip="Введите номера через пробел или запятую"/>
+
+       </DockPanel>
+      </Grid>
+     </Border>
+    </Grid>
+   </Grid>
+   <ContentControl Grid.Row="2" x:Name="EditorPage" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+   <Grid x:Name="HistoryPage" Grid.Row="2" Visibility="Collapsed" Margin="25,16,25,11">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <DockPanel>
+     <Button x:Name="ClearButton" DockPanel.Dock="Right" Style="{StaticResource Bare}" Click="ClearPast">
+      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE74D;" Margin="0,0,10,0"/><TextBlock Text="Очистить историю"/></StackPanel>
+     </Button>
+     <Button x:Name="SessionButton" DockPanel.Dock="Right" Content="Новая сессия" Margin="0,0,20,0" Click="NewSession"/>
+     <TextBlock Text="История" Style="{StaticResource Heading}" FontSize="28"/>
+    </DockPanel>
+    <DockPanel Grid.Row="1" Margin="0,20">
+     <ComboBox x:Name="Period" Width="220"/>
+     <TextBox x:Name="DateFilter" ToolTip="Дата в формате ДД.ММ.ГГГГ" Width="160" Margin="12,0,0,0"/>
+     <Border Width="1" Background="{StaticResource LineBrush}" Margin="22,6"/>
+     <Grid DockPanel.Dock="Right" Width="325">
+      <TextBox x:Name="Search" Padding="45,6,10,6" ToolTip="Точный номер без учёта ведущих нулей"/>
+      <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Margin="13,0,0,0" IsHitTestVisible="False"/>
+      <TextBlock x:Name="Placeholder" Text="Найти номер" Foreground="{StaticResource MutedBrush}" Margin="47,0,0,0" IsHitTestVisible="False"/>
+     </Grid>
+     <TextBlock x:Name="Total" Foreground="{StaticResource MutedBrush}"/>
+    </DockPanel>
+    <Border Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6">
+     <DockPanel>
+      <Border DockPanel.Dock="Top" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Background="#202326">
+       <Grid Margin="20,12,30,12" TextElement.FontWeight="SemiBold" TextElement.FontSize="17">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="80"/><ColumnDefinition Width="182"/><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="148"/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
+        <TextBlock Text="Тираж"/><TextBlock Grid.Column="1" Text="Дата и время"/><TextBlock Grid.Column="2" Text="Номера"/><TextBlock Grid.Column="3" Text="Диапазон"/><TextBlock Grid.Column="4" Text="Анимация"/><TextBlock Grid.Column="5" Text="Длительность"/>
+       </Grid>
+      </Border>
+      <Grid>
+       <ListBox x:Name="HistoryList" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Ink}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Visible" VirtualizingPanel.VirtualizationMode="Recycling" SelectionChanged="SelectRecord">
+        <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
+         <Setter Property="Foreground" Value="{StaticResource Ink}"/><Setter Property="Template"><Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+           <Border x:Name="Row" Background="Transparent" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1"><ContentPresenter/></Border>
+           <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#2C3335"/></Trigger>
+            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#17382E"/><Setter Property="Foreground" Value="{StaticResource AccentBrush}"/></Trigger>
+           </ControlTemplate.Triggers>
+          </ControlTemplate>
+         </Setter.Value></Setter>
+        </Style></ListBox.ItemContainerStyle>
+        <ListBox.ItemTemplate><DataTemplate>
+         <Grid Margin="20,10" MinHeight="42" TextElement.FontSize="18">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="80"/><ColumnDefinition Width="182"/><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="148"/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
+          <TextBlock Text="{Binding Number}" ToolTip="{Binding Session}"/>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="{Binding Time}"/><TextBlock Text="{Binding Date}" Foreground="{StaticResource MutedBrush}" FontSize="14"/></StackPanel>
+          <TextBlock Grid.Column="2" Text="{Binding Numbers}" FontWeight="Bold" FontSize="24" TextWrapping="Wrap" Margin="0,0,12,0"/>
+          <TextBlock Grid.Column="3" Text="{Binding Range}" TextWrapping="Wrap" Margin="0,0,10,0"/>
+          <TextBlock Grid.Column="4" Text="{Binding Animation}" TextWrapping="Wrap"/>
+          <TextBlock Grid.Column="5" Text="{Binding Duration}"/>
+          <StackPanel Grid.Column="6" Orientation="Horizontal">
+           <Button Style="{StaticResource GlyphButton}" Content="&#xE890;" Click="InspectRecord" ToolTip="Сведения о тираже"/>
+           <Button Style="{StaticResource GlyphButton}" Content="&#xE768;" Click="RepeatRecord" IsEnabled="{Binding CanReplay}" ToolTip="Повторить показ"/>
+          </StackPanel>
+         </Grid>
+        </DataTemplate></ListBox.ItemTemplate>
+       </ListBox>
+       <TextBlock x:Name="EmptyHistory" HorizontalAlignment="Center" Foreground="{StaticResource MutedBrush}"/>
+      </Grid>
+     </DockPanel>
+    </Border>
+    <Border Grid.Row="3" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,19,0,0" Padding="0,15,0,5">
+     <DockPanel>
+      <Button x:Name="RepeatSelection" Style="{StaticResource Action}" DockPanel.Dock="Right" Padding="24,12" Content="Показать ещё раз" Click="RepeatRecord"/>
+      <TextBlock DockPanel.Dock="Right" Text="Без нового розыгрыша" Foreground="{StaticResource MutedBrush}" FontSize="16" Margin="15,0,20,0"/>
+      <TextBlock x:Name="SelectedDraw" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+     </DockPanel>
+    </Border>
+   </Grid>
+   <Grid Grid.Row="2" x:Name="SettingsPage" Visibility="Collapsed">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0" Padding="14,19">
+     <StackPanel>
+      <TextBlock Text="Настройки" Style="{StaticResource Heading}" FontSize="28" Margin="10,0,0,22"/>
+      <Button x:Name="GeneralTab" Click="ChooseSection" Style="{StaticResource Section}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE9E9;" Margin="0,0,18,0"/><TextBlock Text="Общие"/></StackPanel></Button>
+      <Button x:Name="SoundTab" Style="{StaticResource Section}" Click="SoundSettings"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE767;" Margin="0,0,18,0"/><TextBlock Text="Звук"/></StackPanel></Button>
+      <Button x:Name="KeysTab" Click="ChooseSection" Style="{StaticResource Section}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE765;" Margin="0,0,18,0"/><TextBlock Text="Горячие клавиши"/></StackPanel></Button>
+      <Button x:Name="DataTab" Click="ChooseSection" Style="{StaticResource Section}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8B7;" Margin="0,0,18,0"/><TextBlock Text="Данные"/></StackPanel></Button>
+      <Button x:Name="UpdatesTab" Click="ChooseSection" Style="{StaticResource Section}">
+       <StackPanel Orientation="Horizontal">
+        <TextBlock Style="{StaticResource Icon}" Text="&#xE895;" Margin="0,0,18,0"/>
+        <TextBlock Text="Обновления"/>
+        <Ellipse x:Name="UpdateTabDot" Width="8" Height="8" Fill="{StaticResource AccentBrush}" Margin="12,0,0,0" Visibility="Collapsed"/>
+       </StackPanel>
+      </Button>
+     </StackPanel>
+    </Border>
+    <DockPanel Grid.Column="1" Margin="27,18,23,17">
+     <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,16,0,0" Padding="0,16,0,0">
+      <DockPanel><Button DockPanel.Dock="Right" Content="К розыгрышу" Click="BackToDraw"/><TextBlock x:Name="SavedLabel" FontSize="17" Foreground="{StaticResource AccentBrush}"/></DockPanel>
+     </Border>
+     <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+      <Grid Margin="0,0,8,0">
+       <StackPanel x:Name="GeneralSection">
+        <TextBlock Text="Экран зрителей" Style="{StaticResource Heading}" FontSize="26"/>
+        <Grid Margin="0,18,0,0">
+         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="455"/></Grid.ColumnDefinitions>
+         <Viewbox StretchDirection="DownOnly" Margin="0,0,18,0"><StackPanel x:Name="Displays" Orientation="Horizontal"/></Viewbox>
+         <StackPanel Grid.Column="1" VerticalAlignment="Center">
+          <ComboBox x:Name="ScreenChoice"/>
+          <Grid Margin="0,15,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+           <Button Content="Определить" Click="Identify"/>
+           <Button x:Name="ScreenButton" Grid.Column="2" Click="ToggleScreen"/>
+          </Grid>
+         </StackPanel>
+        </Grid>
+        <TextBlock x:Name="ScreenStatus" FontSize="16" Margin="0,9,0,0" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
+        <Border Style="{StaticResource Divider}"/>
+        <TextBlock Text="При запуске" Style="{StaticResource Heading}"/>
+        <CheckBox x:Name="RestoreLast" Content="Восстанавливать сессию и последний розыгрыш" ToolTip="Если отключить, при следующем запуске начнётся новая сессия. История сохранится." Margin="0,15,0,0"/>
+        <CheckBox x:Name="OpenOnLaunch" Content="Открывать экран зрителей" Margin="0,15,0,0"/>
+        <Border Style="{StaticResource Divider}"/>
+        <TextBlock Text="Во время показа" Style="{StaticResource Heading}"/>
+        <CheckBox x:Name="HidePointer" Content="Скрывать курсор на телевизоре" Margin="0,15,0,0"/>
+        <CheckBox x:Name="StayAwake" Content="Не отключать экран и не переходить в спящий режим" Margin="0,15,0,0"/>
+        <CheckBox x:Name="Celebrate" Content="Эффект победы" Margin="0,15,0,0"/>
+        <Grid Margin="0,17,0,0">
+         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="48"/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <DockPanel><local:NumberField DockPanel.Dock="Right" x:Name="Nudge" Width="112" Minimum="1" Maximum="100"/><TextBlock Text="Шаг стрелок редактора, пикселей"/></DockPanel>
+        <DockPanel Grid.Column="2"><local:NumberField DockPanel.Dock="Right" x:Name="DigitsBox" Width="112" Minimum="1" Maximum="9"/><TextBlock Text="Разрядов с ведущими нулями"/></DockPanel>
+        </Grid>
+       </StackPanel>
+       <ContentControl x:Name="SoundSection" HorizontalContentAlignment="Stretch"/>
+       <StackPanel x:Name="KeysSection">
+        <TextBlock Text="Горячие клавиши" Style="{StaticResource Heading}" FontSize="26"/>
+        <TextBlock Text="Нажмите кнопку команды и затем нужную клавишу. Esc отменяет назначение." TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,15,0,23"/>
+        <StackPanel x:Name="BindingsPanel"/>
+        <Button Content="Вернуть исходные клавиши" Click="DefaultKeys" HorizontalAlignment="Left" Margin="0,23,0,0"/>
+       </StackPanel>
+       <StackPanel x:Name="UpdatesSection" Visibility="Collapsed">
+        <DockPanel>
+         <Border DockPanel.Dock="Right" Background="#183D33" CornerRadius="5" Padding="14,6">
+          <TextBlock x:Name="InstalledVersion" Foreground="{StaticResource AccentBrush}" FontSize="17" FontWeight="SemiBold"/>
+         </Border>
+         <TextBlock Text="Обновления" Style="{StaticResource Heading}" FontSize="26"/>
+        </DockPanel>
+        <TextBlock Text="Репозиторий GitHub" FontWeight="SemiBold" Margin="0,21,0,10"/>
+        <DockPanel>
+         <Button DockPanel.Dock="Right" x:Name="SaveRepository" Click="ChangeRepository" Content="Сохранить" Margin="14,0,0,0" Padding="24,8"/>
+         <TextBox x:Name="RepositoryBox" MaxLength="180" ToolTip="Автор/проект или ссылка https://github.com/автор/проект"/>
+        </DockPanel>
+        <TextBlock x:Name="RepositoryHelp" TextWrapping="Wrap" FontSize="16" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0"/>
+        <CheckBox x:Name="AutoCheck" Content="Проверять при запуске" Click="ChangeAutoCheck" Margin="0,18,0,5"/>
+        <TextBlock Text="Проверка идёт в фоне. Скачивание и перезапуск требуют вашего подтверждения." TextWrapping="Wrap" FontSize="16" Foreground="{StaticResource MutedBrush}"/>
+        <Border Style="{StaticResource Divider}"/>
+        <DockPanel>
+         <Button x:Name="CheckUpdate" Click="RequestCheck" DockPanel.Dock="Right" Padding="20,10" Margin="15,0,0,0">
+          <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE72C;" Margin="0,0,12,0"/><TextBlock x:Name="CheckLabel" Text="Проверить обновления"/></StackPanel>
+         </Button>
+         <Ellipse x:Name="UpdateStatusDot" Width="10" Height="10" Fill="{StaticResource MutedBrush}" Margin="0,0,13,0"/>
+         <StackPanel VerticalAlignment="Center">
+          <TextBlock x:Name="UpdateTitle" TextWrapping="Wrap" FontSize="21" FontWeight="SemiBold"/>
+          <TextBlock x:Name="UpdateDetail" TextWrapping="Wrap" FontSize="16" Margin="0,4,0,0" Foreground="{StaticResource MutedBrush}"/>
+         </StackPanel>
+        </DockPanel>
+        <Border x:Name="DownloadTrack" Background="#484E52" Height="6" CornerRadius="3" Margin="0,14,0,0" Visibility="Collapsed">
+         <Border Background="{StaticResource AccentBrush}" CornerRadius="3" RenderTransformOrigin="0,0.5">
+          <Border.RenderTransform><ScaleTransform x:Name="DownloadScale" ScaleX="0"/></Border.RenderTransform>
+         </Border>
+        </Border>
+        <Border x:Name="ReleasePanel" Visibility="Collapsed" BorderThickness="1" BorderBrush="{StaticResource LineBrush}" Background="#1E2224" CornerRadius="7" Padding="18,14" Margin="0,18,0,0">
+         <StackPanel>
+          <DockPanel>
+           <TextBlock DockPanel.Dock="Right" x:Name="ReleaseSize" Foreground="{StaticResource MutedBrush}" FontSize="16"/>
+           <TextBlock x:Name="ReleaseTitle" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+          </DockPanel>
+          <ScrollViewer MaxHeight="126" VerticalScrollBarVisibility="Auto" Margin="0,10,0,14">
+           <TextBlock x:Name="ReleaseNotes" FontSize="16" TextWrapping="Wrap"/>
+          </ScrollViewer>
+          <DockPanel>
+           <Button DockPanel.Dock="Right" x:Name="UpdateAction" Style="{StaticResource Action}" Click="DownloadOrInstall" Content="Скачать и проверить" Padding="22,10" Margin="15,0,0,0"/>
+           <TextBlock x:Name="InstallHint" TextWrapping="Wrap" FontSize="16" Foreground="{StaticResource MutedBrush}"/>
+          </DockPanel>
+         </StackPanel>
+        </Border>
+       </StackPanel>
+       <StackPanel x:Name="DataSection">
+        <TextBlock Text="Данные и восстановление" Style="{StaticResource Heading}" FontSize="26"/>
+        <TextBlock Text="Приложение хранит настройки, историю и медиа рядом с программой. Для переноса закройте приложение и скопируйте всю папку." TextWrapping="Wrap" Margin="0,17"/>
+        <TextBlock x:Name="DataLocation" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
+        <Button Content="Открыть папку данных" Click="BrowseData" HorizontalAlignment="Left" Margin="0,18"/>
+        <Border Style="{StaticResource Divider}"/>
+        <TextBlock Style="{StaticResource Heading}" Text="Резервная копия"/>
+        <TextBlock Text="При повреждении истории или настроек программа предложит восстановить сохранённую копию при запуске. Исходные файлы останутся в папке данных." TextWrapping="Wrap" Margin="0,16"/>
+        <Button x:Name="RestoreButton" Content="Вернуть предыдущие настройки пульта" Click="RestoreOptions" HorizontalAlignment="Left"/>
+       </StackPanel>
+      </Grid>
+     </ScrollViewer>
+    </DockPanel>
+   </Grid>
+  </Grid>
+ </Border>
+</Window>

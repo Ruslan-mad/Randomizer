@@ -1,0 +1,373 @@
+using System.ComponentModel;
+using System.IO;
+using System.Text.Json;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace Randomizer.Stage;
+
+/// <summary>Редактирование и воспроизведение не изменяют состояние розыгрыша.</summary>
+public sealed class AppearanceController : IDisposable
+{
+    private sealed record Settings(SceneDesign Draw, SceneDesign Intro, List<SceneTemplate> Templates, int NudgeStep);
+    private sealed class History
+    {
+        public readonly List<SceneDesign> Undo = [], Redo = [];
+        public object? Gesture;
+    }
+
+    private readonly Dictionary<StageScene, SceneDesign> _designs = [];
+    private readonly Dictionary<StageScene, History> _history = new() { [StageScene.Draw] = new(), [StageScene.Intro] = new() };
+    private readonly Dictionary<string, BitmapSource> _images = [];
+    private readonly Dictionary<string, MediaPlayer> _players = [];
+    private readonly Dictionary<StageScene, int> _versions = [];
+    private readonly HashSet<string> _paused = [];
+    private readonly List<SceneTemplate> _templates = [];
+    private readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    private bool _dirty, _disposed;
+    private bool _preserveOriginal;
+    private Settings? _backup;
+    public bool RecoveryAvailable => _backup != null;
+    private int _step = 1;
+    private string? _mediaError, _saveError;
+    public string? Error => _saveError ?? _mediaError;
+    public bool SaveFailed => _saveError != null;
+    public string DataPath { get; }
+    public SceneFrame Frame { get; }
+    public event EventHandler? Changed;
+    public IReadOnlyList<SceneTemplate> Templates => _templates;
+    public SceneDesign Design(StageScene scene) => _designs[scene];
+    public StageStyle GetStyle(StageScene scene) => _designs[scene].Style;
+    public IReadOnlyList<StageLayer> GetLayers(StageScene scene) => _designs[scene].Layers;
+    public int NudgeStep
+    {
+        get => _step;
+        set { _step = Math.Clamp(value, 1, 100); ScheduleSave(); }
+    }
+
+    public AppearanceController(string dataPath, SceneFrame? frame = null)
+    {
+        DataPath = Path.GetFullPath(dataPath);
+        Frame = frame ?? new();
+        foreach (var scene in Enum.GetValues<StageScene>())
+            _designs[scene] = SceneDesign.BuiltIn(scene, Frame.Theme);
+        _save.Tick += (_, _) => Flush();
+        Load();
+        Frame.Theme = GetStyle(StageScene.Draw).Theme;
+        Frame.PropertyChanged += OnFrameChanged;
+        foreach (var (scene, design) in _designs.ToArray())
+        {
+            if (design.Style is { Background: Backdrop.Video, File: { } path })
+                _ = RestoreVideo(scene, path);
+        }
+    }
+
+    public void Apply(StageScene scene, SceneDesign design, object? gesture = null)
+    {
+        var before = _designs[scene];
+        if (before == design) return;
+        var history = _history[scene];
+        if (gesture == null || history.Gesture != gesture)
+        {
+            history.Undo.Add(before);
+            if (history.Undo.Count > 100) history.Undo.RemoveAt(0);
+        }
+        history.Gesture = gesture;
+        history.Redo.Clear();
+        Replace(scene, design);
+    }
+
+    public void SetLayer(StageScene scene, StageLayer layer, object? gesture = null)
+    {
+        var d = Design(scene);
+        var index = Array.FindIndex(d.Layers, x => x.Id == layer.Id);
+        var safe = layer.Contained();
+        if (index >= 0 && d.Layers[index] == safe) return;
+        var layers = index >= 0 ? d.Layers.ToArray() : [..d.Layers, safe];
+        if (index >= 0) layers[index] = safe;
+        Apply(scene, d with { Layers = layers }, gesture);
+    }
+
+    public bool Undo(StageScene scene, bool redo = false)
+    {
+        var h = _history[scene];
+        var (from, to) = redo ? (h.Redo, h.Undo) : (h.Undo, h.Redo);
+        if (from.Count == 0) return false;
+        h.Gesture = null;
+        to.Add(Design(scene));
+        var last = from[^1];
+        from.RemoveAt(from.Count - 1);
+        Replace(scene, last);
+        return true;
+    }
+
+    private void Replace(StageScene scene, SceneDesign design)
+    {
+        var previous = GetStyle(scene);
+        _designs[scene] = design;
+        if (scene == StageScene.Draw) Frame.Theme = design.Style.Theme;
+        if (previous != design.Style)
+        {
+            _versions[scene] = _versions.GetValueOrDefault(scene) + 1;
+            if (design.Style is { Background: Backdrop.Video, File: { } path } && !_players.ContainsKey(path))
+                _ = RestoreVideo(scene, path);
+            SyncPlayers();
+        }
+        ScheduleSave();
+    }
+
+    public void SaveTemplate(StageScene scene, string name, SceneTemplate? source = null)
+    {
+        _templates.Add(new(Guid.NewGuid(), name.Trim(), scene, source?.Design ?? Design(scene)));
+        ScheduleSave();
+    }
+
+    public void UpdateTemplate(SceneTemplate template, string? name)
+    {
+        var index = _templates.FindIndex(t => t.Id == template.Id);
+        if (index < 0) return;
+        if (name == null) _templates.RemoveAt(index);
+        else _templates[index] = template with { Name = name.Trim() };
+        ScheduleSave();
+    }
+
+    private void OnFrameChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SceneFrame.ShowIntro) or nameof(SceneFrame.Blackout) or nameof(SceneFrame.Phase))
+            SyncPlayers();
+    }
+
+    internal void Report(string? error)
+    {
+        _mediaError = error;
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private string Resolve(string file)
+    {
+        var full = Path.GetFullPath(file, DataPath);
+        if (Path.IsPathRooted(file) || !full.StartsWith(Path.TrimEndingDirectorySeparator(DataPath) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Путь к файлу за пределами Data.");
+        if (!File.Exists(full)) throw new FileNotFoundException($"Не найден файл {file}.");
+        return full;
+    }
+
+    internal async Task<string> ImportAsync(string source)
+    {
+        var folder = Path.Combine("Media", Guid.NewGuid().ToString("N"));
+        var relative = Path.Combine(folder, Path.GetFileName(source));
+        Directory.CreateDirectory(Path.Combine(DataPath, folder));
+        await Task.Run(() => File.Copy(source, Path.Combine(DataPath, relative)));
+        return relative;
+    }
+
+    internal BitmapSource Image(string path)
+    {
+        if (_images.TryGetValue(path, out var cached)) return cached;
+        var bitmap = new BitmapImage();
+        using var stream = File.OpenRead(Resolve(path));
+        var source = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+        var (w, h) = (source.PixelWidth, source.PixelHeight);
+        if (w <= 0 || h <= 0) throw new InvalidDataException("Пустое изображение.");
+        stream.Position = 0;
+        bitmap.BeginInit();
+        bitmap.StreamSource = stream;
+        bitmap.CacheOption = BitmapCacheOption.OnLoad;
+        if (w > 2560 && w >= h) bitmap.DecodePixelWidth = 2560;
+        if (h > 2560 && h > w) bitmap.DecodePixelHeight = 2560;
+        bitmap.EndInit();
+        bitmap.Freeze();
+        if (_images.Count >= 24) _images.Remove(_images.Keys.First());
+        return _images[path] = bitmap;
+    }
+
+    internal void ValidateImages(SceneDesign design)
+    {
+        if (design.Style.Background == Backdrop.Image) Image(design.Style.File!);
+        foreach (var logo in design.Layers.Where(x => x.Kind == "Logo" && !string.IsNullOrEmpty(x.Text))) Image(logo.Text);
+    }
+
+    internal MediaPlayer? Player(StageStyle style) =>
+        style.Background == Backdrop.Video && style.File != null ? _players.GetValueOrDefault(style.File) : null;
+
+    internal void Pause(StageStyle style, bool paused)
+    {
+        if (Player(style) is not { } player) return;
+        if (paused) { _paused.Add(style.File!); player.Pause(); }
+        else { _paused.Remove(style.File!); player.Play(); }
+    }
+
+    internal bool Paused(StageStyle style) => style.File != null && _paused.Contains(style.File);
+
+    // Замена возможна только после успешного открытия и проверки видеопотока.
+    internal async Task<bool> PrepareVideo(StageScene scene, string path)
+    {
+        if (_players.ContainsKey(path)) return true;
+        var version = _versions.GetValueOrDefault(scene) + 1;
+        _versions[scene] = version;
+        var player = new MediaPlayer { ScrubbingEnabled = true, Volume = 0, IsMuted = true };
+        var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        player.MediaOpened += (_, _) => signal.TrySetResult();
+        player.MediaFailed += (_, e) =>
+        {
+            if (signal.TrySetException(e.ErrorException)) return;
+            if (_players.GetValueOrDefault(path) != player) return;
+            _players.Remove(path);
+            player.Close();
+            Report("Воспроизведение прервано. Проверьте формат видео и доступ к файлу.");
+        };
+        try
+        {
+            player.Open(new Uri(Resolve(path)));
+            await signal.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            if (_disposed || version != _versions[scene]) return false;
+            if (!player.HasVideo || player.NaturalVideoWidth == 0)
+                throw new InvalidDataException("Нет поддерживаемой видеодорожки.");
+            player.MediaEnded += (_, _) =>
+            {
+                if (_disposed || VideoStyle(path) is not { } style) return;
+                if (style.Loop) { player.Position = TimeSpan.Zero; player.Play(); }
+                else { Pause(style, true); player.Position = TimeSpan.Zero; }
+            };
+            _players.Add(path, player);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && version == _versions[scene])
+                Report($"Не удалось открыть «{Path.GetFileName(path)}». Проверьте файл и видеокодек. {ex.Message}");
+            return false;
+        }
+        finally { if (_players.GetValueOrDefault(path) != player) player.Close(); }
+    }
+
+    private async Task RestoreVideo(StageScene scene, string path)
+    {
+        if (!await PrepareVideo(scene, path)) return;
+        SyncPlayers();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private StageScene Active => Frame.ShowIntro || Frame.Phase == ScenePhase.Intro ? StageScene.Intro : StageScene.Draw;
+
+    private StageStyle? VideoStyle(string path) => GetStyle(Active).File == path ? GetStyle(Active)
+        : _designs.Values.Select(d => d.Style).FirstOrDefault(s => s.Background == Backdrop.Video && s.File == path);
+
+    private void SyncPlayers()
+    {
+        foreach (var (path, player) in _players.ToArray())
+        {
+            var style = VideoStyle(path);
+            if (style == null)
+            {
+                player.Close();
+                _players.Remove(path);
+                _paused.Remove(path);
+                continue;
+            }
+            var audible = !Frame.Blackout && Frame.Phase != ScenePhase.Black && style.Visible
+                && style == GetStyle(Active) && style.Volume > 0 && player.HasAudio;
+            player.IsMuted = !audible;
+            player.Volume = audible ? Math.Clamp(style.Volume, 0, 1) : 0;
+            if (!_paused.Contains(path)) player.Play();
+        }
+    }
+
+    private string SettingsPath => Path.Combine(DataPath, "appearance.json");
+    private void ScheduleSave()
+    {
+        _dirty = true;
+        _save.Stop();
+        _save.Start();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public bool Flush()
+    {
+        _save.Stop();
+        if (!_dirty) return !SaveFailed;
+        var path = SettingsPath;
+        var last = _saveError;
+        try
+        {
+            Directory.CreateDirectory(DataPath);
+            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(new Settings(
+                Design(StageScene.Draw), Design(StageScene.Intro), _templates, _step)));
+            if (File.Exists(path))
+            {
+                var previous = _preserveOriginal ? path + "." + Guid.NewGuid().ToString("N") + ".corrupt" : path + ".bak";
+                File.Replace(path + ".tmp", path, previous);
+                _preserveOriginal = false;
+            }
+            else { File.Move(path + ".tmp", path); File.Copy(path, path + ".bak", true); }
+            _dirty = false;
+            _saveError = null;
+        }
+        catch (Exception ex) { _saveError = $"Оформление не сохранено. Проверьте запись в Data. {ex.Message}"; }
+        if (last != _saveError) Changed?.Invoke(this, EventArgs.Empty);
+        return !SaveFailed;
+    }
+
+    private void Load()
+    {
+        foreach (var path in new[] { SettingsPath, SettingsPath + ".bak" })
+        {
+            if (!File.Exists(path)) continue;
+            try
+            {
+                var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? throw new InvalidDataException();
+                foreach (var d in new[] { s.Draw, s.Intro }.Concat(s.Templates.Select(t => t.Design)))
+                {
+                    if (!Enum.IsDefined(d.Style.Theme) || !Enum.IsDefined(d.Style.Background) || d.Layers.Any(l =>
+                            l != l.Contained() || l.Name == null || l.Text == null || string.IsNullOrEmpty(l.FontFamily)))
+                        throw new InvalidDataException("Повреждены параметры слоёв.");
+                }
+                if (s.Draw.Layers.Count(l => l.Kind == "Number") != 1) throw new InvalidDataException();
+                ValidateImages(s.Draw);
+                ValidateImages(s.Intro);
+                if (path == SettingsPath) ApplySettings(s);
+                else _backup = s;
+                return;
+            }
+            catch (Exception ex)
+            {
+                _preserveOriginal = true;
+                _mediaError = $"Не удалось загрузить оформление. {ex.Message}";
+            }
+        }
+    }
+
+    private void ApplySettings(Settings s)
+    {
+        _designs[StageScene.Draw] = s.Draw;
+        _designs[StageScene.Intro] = s.Intro;
+        _templates.Clear();
+        _templates.AddRange(s.Templates);
+        _step = Math.Clamp(s.NudgeStep, 1, 100);
+    }
+
+    public void RestoreBackup()
+    {
+        if (_backup == null) return;
+        ApplySettings(_backup);
+        _backup = null;
+        _mediaError = null;
+        Frame.Theme = GetStyle(StageScene.Draw).Theme;
+        foreach (var (scene, design) in _designs)
+            if (design.Style is { Background: Backdrop.Video, File: { } path })
+                _ = RestoreVideo(scene, path);
+        ScheduleSave();
+        Flush();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Frame.PropertyChanged -= OnFrameChanged;
+        Flush();
+        foreach (var player in _players.Values) player.Close();
+        _players.Clear();
+    }
+}
