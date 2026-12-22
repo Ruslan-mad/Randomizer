@@ -33,6 +33,12 @@ internal static partial class Program
         var root = Directory.CreateTempSubdirectory("Randomizer-Smoke-");
         try
         {
+            if (args is [_, "--neon-halo-only"])
+            {
+                CheckNeonHalo();
+                return 0;
+            }
+            CheckSceneInvalidation(root.FullName);
             if (args is [_, var video, "--perf-only"])
             {
                 CheckVideo(root.FullName, Path.GetFullPath(video));
@@ -82,6 +88,7 @@ internal static partial class Program
             CheckSessionSummary(root.FullName);
             CheckAudio(root.FullName);
             CheckScenes(root.FullName);
+            CheckNeonHalo();
             if (args.Length > 1) CheckVideo(root.FullName, Path.GetFullPath(args[1]));
             Console.WriteLine($"PASS  {screens}");
             return 0;

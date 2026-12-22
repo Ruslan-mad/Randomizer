@@ -25,7 +25,7 @@ public sealed partial class AppearanceEditorControl
         _stage.LostMouseCapture += (_, _) => EndDrag();
         _stage.MouseLeftButtonUp += (_, _) => _stage.ReleaseMouseCapture();
         PreviewKeyDown += Keys;
-        _timer.Tick += (_, _) => _position?.Invoke();
+        _timer.Tick += (_, _) => UpdateVideoPosition();
     }
 
     partial void AddCommands(DockPanel panel)

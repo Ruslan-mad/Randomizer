@@ -13,13 +13,36 @@ public sealed partial class AppearanceEditorControl
 {
     private static readonly string[] Families = new[] { SceneDesign.GoldFont, SceneDesign.NeonFont }
         .Concat(Fonts.SystemFontFamilies.Select(f => f.Source).OrderBy(f => f)).ToArray();
-    private Action? _position;
+    private Action<StageStyle, MediaPlayer?>? _position;
+    private MediaPlayer? _videoPlayer;
+
+    private void WindowStateChanged(object? sender, EventArgs e) => UpdateVideoTimer();
+
+    private void UpdateVideoTimer()
+    {
+        if (!IsLoaded || !_props.IsVisible || _position == null || _window?.WindowState == WindowState.Minimized)
+        {
+            _timer.Stop();
+            return;
+        }
+        UpdateVideoPosition();
+        _timer.IsEnabled = _videoPlayer != null;
+    }
+
+    private void UpdateVideoPosition()
+    {
+        var style = Design.Style;
+        _videoPlayer = _controller.Player(style);
+        _position?.Invoke(style, _videoPlayer);
+    }
 
     private void Properties()
     {
+        _position = null;
+        _videoPlayer = null;
+        _timer.Stop();
         ClosePalette();
         _props.Children.Clear();
-        _position = null;
         var layer = Selected;
         if (layer == null)
         {
@@ -266,7 +289,7 @@ public sealed partial class AppearanceEditorControl
             Toggle("Звук видео", s.Volume > 0, on => SetStyle(Design.Style with { Volume = on ? .5 : 0 }), true);
             if (s.Volume > 0) Range("Громкость", s.Volume * 100, 1, 100,
                 (v, key) => SetStyle(Design.Style with { Volume = v / 100 }, key), "%");
-            VideoControls(s);
+            VideoControls();
         }
         if (s.Background != Backdrop.Theme)
         {
@@ -279,36 +302,49 @@ public sealed partial class AppearanceEditorControl
         }
     }
 
-    private void VideoControls(StageStyle style)
+    private void VideoControls()
     {
-        if (_controller.Player(style) is not { } player) return;
         var time = Label("", 14);
-        var slider = new Slider { Minimum = 0, Maximum = player.NaturalDuration.HasTimeSpan ? player.NaturalDuration.TimeSpan.TotalSeconds : 0 };
-        var pause = Button("", () => { _controller.Pause(style, !_controller.Paused(style)); _position?.Invoke(); });
+        var slider = new Slider { Minimum = 0, Maximum = 0 };
+        var pause = Button("", () =>
+        {
+            var style = Design.Style;
+            _controller.Pause(style, !_controller.Paused(style));
+            UpdateVideoPosition();
+        });
         pause.Width = 88;
         pause.Padding = new(4);
         var toolbar = new DockPanel { Margin = new(0, 6, 4, 8) };
         Place(toolbar, pause, Dock.Left);
         toolbar.Children.Add(slider);
-        _props.Children.Add(toolbar);
-        _props.Children.Add(time);
+        var controls = new StackPanel { Visibility = Visibility.Collapsed };
+        controls.Children.Add(toolbar);
+        controls.Children.Add(time);
+        _props.Children.Add(controls);
         bool changing = false;
         slider.ValueChanged += (_, _) =>
         {
-            if (!changing && _controller.Player(Design.Style) == player)
-                _controller.Seek(style, TimeSpan.FromSeconds(slider.Value));
+            if (!changing && _videoPlayer != null)
+                _controller.Seek(Design.Style, TimeSpan.FromSeconds(slider.Value));
         };
-        _position = () =>
+        _position = (style, player) =>
         {
-            if (!IsVisible || _controller.Player(Design.Style) != player) return;
+            controls.Visibility = player == null ? Visibility.Collapsed : Visibility.Visible;
+            if (player == null) return;
             changing = true;
+            var duration = player.NaturalDuration;
+            var maximum = duration.HasTimeSpan ? duration.TimeSpan.TotalSeconds : 0;
+            if (slider.Maximum != maximum) slider.Maximum = maximum;
             var position = _controller.EditorPosition(style, player);
-            if (!slider.IsMouseCaptureWithin) slider.Value = position.TotalSeconds;
-            time.Text = $"{position:hh\\:mm\\:ss}   /   {TimeSpan.FromSeconds(slider.Maximum):hh\\:mm\\:ss}";
-            pause.Content = _controller.Paused(style) ? "Пуск" : "Пауза";
+            var value = Math.Clamp(position.TotalSeconds, 0, maximum);
+            if (!slider.IsMouseCaptureWithin && slider.Value != value) slider.Value = value;
+            var text = $"{position:hh\\:mm\\:ss}   /   {TimeSpan.FromSeconds(maximum):hh\\:mm\\:ss}";
+            if (time.Text != text) time.Text = text;
+            var caption = _controller.Paused(style) ? "Пуск" : "Пауза";
+            if (!Equals(pause.Content, caption)) pause.Content = caption;
             changing = false;
         };
-        _position();
+        UpdateVideoTimer();
     }
 
     private async void PickMedia(string kind)

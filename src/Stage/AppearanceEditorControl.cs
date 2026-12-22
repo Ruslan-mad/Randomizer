@@ -25,6 +25,8 @@ public sealed partial class AppearanceEditorControl : UserControl
     private readonly ScrollViewer _scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly Grid _stage = new() { Width = 1920, Height = 1080, Background = Brushes.Black };
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    private Window? _window;
+    private (StageScene Scene, SceneTheme Theme)? _cardSelection;
 
     public AppearanceEditorControl(AppearanceController controller)
     {
@@ -68,16 +70,34 @@ public sealed partial class AppearanceEditorControl : UserControl
         Place(side, _replaceBackground, Dock.Bottom);
         _scroll.Content = _props;
         side.Children.Add(_scroll);
-        Loaded += (_, _) => { controller.Changed += Changed; Changed(null, EventArgs.Empty); _timer.Start(); };
-        Unloaded += (_, _) => { controller.Changed -= Changed; _timer.Stop(); };
+        Loaded += (_, _) =>
+        {
+            controller.Changed += Changed;
+            _window = Window.GetWindow(this);
+            if (_window != null) _window.StateChanged += WindowStateChanged;
+            Changed(null, EventArgs.Empty);
+            UpdateVideoTimer();
+        };
+        Unloaded += (_, _) =>
+        {
+            controller.Changed -= Changed;
+            if (_window != null) _window.StateChanged -= WindowStateChanged;
+            _window = null;
+            _timer.Stop();
+        };
+        _props.IsVisibleChanged += (_, _) => UpdateVideoTimer();
         InitializeEditor();
         ShowDesign();
     }
 
     private void Changed(object? sender, EventArgs e)
     {
-        _error.Text = _controller.Error ?? "";
-        _error.Visibility = _controller.Error == null ? Visibility.Collapsed : Visibility.Visible;
+        var error = _controller.Error;
+        if (_error.Text != (error ?? "")) _error.Text = error ?? "";
+        var visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
+        if (_error.Visibility != visibility) _error.Visibility = visibility;
+        if (_position != null && !ReferenceEquals(_videoPlayer, _controller.Player(Design.Style)))
+            UpdateVideoTimer();
     }
 
     private static void Place(DockPanel parent, UIElement child, Dock dock)
@@ -114,22 +134,29 @@ public sealed partial class AppearanceEditorControl : UserControl
         {
             var b = Button(scene == StageScene.Draw ? "Розыгрыш" : "Заставка", () =>
             {
+                var previous = _scene;
                 _scene = scene;
                 _preview.Editing = scene;
                 _selected = Design.Layers.LastOrDefault()?.Id;
-                ShowDesign();
+                if (previous != scene) ShowDesign();
+                else ShowLayers();
             }, scene == _scene);
             b.Width = 136;
             Place(top, b, Dock.Left);
         }
         AddCommands(top);
-        _cards.Children.Clear();
-        _cards.Children.Add(Rule());
-        var bottom = new DockPanel { Margin = new(0, 0, 0, 10) };
-        Place(bottom, Label("Темы", 22), Dock.Left);
-        AddTemplateCommands(bottom);
-        _cards.Children.Add(bottom);
-        _cards.Children.Add(ThemeCards());
+        var cardSelection = (_scene, Design.Style.Theme);
+        if (_cardSelection != cardSelection)
+        {
+            _cardSelection = cardSelection;
+            _cards.Children.Clear();
+            _cards.Children.Add(Rule());
+            var bottom = new DockPanel { Margin = new(0, 0, 0, 10) };
+            Place(bottom, Label("Темы", 22), Dock.Left);
+            AddTemplateCommands(bottom);
+            _cards.Children.Add(bottom);
+            _cards.Children.Add(ThemeCards());
+        }
         ShowLayers();
     }
 

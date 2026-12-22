@@ -28,11 +28,22 @@ public sealed partial class SceneControl : FrameworkElement
     }
     private readonly SceneDesign? _card;
     private StageScene? _editing;
-    private Window? _editorWindow;
+    private Window? _window;
+    private SceneDesign? _design;
+    private MediaPlayer? _player;
+    private bool IsDisplayed => IsLoaded && IsVisible && _window?.WindowState != WindowState.Minimized;
+    private bool IsBlack => Editing == null && (Controller.Frame.Blackout || Controller.Frame.Phase == ScenePhase.Black);
+    private StageScene CurrentScene => Editing ??
+        (Controller.Frame.ShowIntro || Controller.Frame.Phase == ScenePhase.Intro ? StageScene.Intro : StageScene.Draw);
     internal StageScene? Editing
     {
         get => _editing;
-        set { _editing = value; UpdateEditorPreview(); Refresh(); }
+        set
+        {
+            if (_editing == value) return;
+            _editing = value;
+            VisibilityChanged();
+        }
     }
     public AppearanceController Controller { get; }
     public event Action? WinnerRendered;
@@ -50,41 +61,63 @@ public sealed partial class SceneControl : FrameworkElement
             controller.Frame.PropertyChanged += FrameChanged;
             controller.Frame.Numbers.CollectionChanged += NumbersChanged;
             controller.Changed += Changed;
-            PhotosReady += InvalidateVisual;
-            if (Editing != null)
-            {
-                _editorWindow = Window.GetWindow(this);
-                if (_editorWindow != null) _editorWindow.StateChanged += EditorWindowStateChanged;
-                UpdateEditorPreview();
-            }
-            Refresh();
+            PhotosReady += PhotosChanged;
+            _window = Window.GetWindow(this);
+            if (_window != null) _window.StateChanged += WindowStateChanged;
+            VisibilityChanged();
         };
         Unloaded += (_, _) =>
         {
             controller.Frame.PropertyChanged -= FrameChanged;
             controller.Frame.Numbers.CollectionChanged -= NumbersChanged;
             controller.Changed -= Changed;
-            PhotosReady -= InvalidateVisual;
-            if (_editorWindow != null) _editorWindow.StateChanged -= EditorWindowStateChanged;
-            _editorWindow = null;
+            PhotosReady -= PhotosChanged;
+            if (_window != null) _window.StateChanged -= WindowStateChanged;
+            _window = null;
             Controller.SetEditorPreview(this, null);
             Animate(false);
+            _design = null;
+            _player = null;
         };
-        IsVisibleChanged += (_, _) => { UpdateEditorPreview(); Refresh(); };
+        IsVisibleChanged += (_, _) => VisibilityChanged();
     }
 
-    private void EditorWindowStateChanged(object? sender, EventArgs e) => UpdateEditorPreview();
-    private void UpdateEditorPreview() => Controller.SetEditorPreview(this,
-        IsLoaded && IsVisible && _editorWindow?.WindowState != WindowState.Minimized ? Editing : null);
+    private void WindowStateChanged(object? sender, EventArgs e) => VisibilityChanged();
+
+    private void VisibilityChanged()
+    {
+        Controller.SetEditorPreview(this, IsDisplayed ? Editing : null);
+        Refresh();
+    }
 
     private void FrameChanged(object? s, PropertyChangedEventArgs e)
     {
-        if (AffectsScene(e.PropertyName)) Refresh();
+        if (Editing != null || !IsDisplayed || !AffectsScene(e.PropertyName)) return;
+        if (!IsBlack || _design != null) Refresh();
     }
-    private void NumbersChanged(object? s, NotifyCollectionChangedEventArgs e) => InvalidateVisual();
-    private void Changed(object? s, EventArgs e) => Refresh();
+    private void NumbersChanged(object? s, NotifyCollectionChangedEventArgs e)
+    {
+        if (Editing == null && IsDisplayed && !IsBlack) InvalidateVisual();
+    }
 
-    internal static bool AffectsScene(string? propertyName) => propertyName != nameof(SceneFrame.Progress);
+    private void PhotosChanged()
+    {
+        if (Controller.Frame.Kind == "Photos" && Editing == null && IsDisplayed && !IsBlack)
+            InvalidateVisual();
+    }
+
+    private void Changed(object? s, EventArgs e)
+    {
+        if (!IsDisplayed || IsBlack) return;
+        var design = Controller.Design(CurrentScene);
+        if (!ReferenceEquals(_design, design) || !ReferenceEquals(_player, VisiblePlayer(design)))
+            Refresh();
+    }
+
+    private MediaPlayer? VisiblePlayer(SceneDesign design) => design.Style.Visible ? Controller.Player(design.Style) : null;
+
+    internal static bool AffectsScene(string? propertyName) => propertyName is not
+        (nameof(SceneFrame.Progress) or nameof(SceneFrame.Theme) or nameof(SceneFrame.IntroTitle));
 
     private const double SettleSeconds = .22;
     private static double WinnerDuration(SceneFrame f) => f.SessionSummary ? 0 : f.Celebration ? 3 : f.Settling && f.Kind != "Photos" ? SettleSeconds : 0;
@@ -92,10 +125,12 @@ public sealed partial class SceneControl : FrameworkElement
     private void Refresh()
     {
         var f = Controller.Frame;
-        Animate(IsLoaded && IsVisible && Editing == null && !f.Blackout && !f.ShowIntro &&
+        Animate(IsDisplayed && Editing == null && !IsBlack && !f.ShowIntro &&
             (f.Phase is ScenePhase.Running or ScenePhase.Countdown ||
              f.Phase == ScenePhase.Winner && f.Clock.Elapsed.TotalSeconds < WinnerDuration(f)));
-        InvalidateVisual();
+        _design = IsDisplayed && !IsBlack ? Controller.Design(CurrentScene) : null;
+        _player = _design != null ? VisiblePlayer(_design) : null;
+        if (IsDisplayed) InvalidateVisual();
     }
 
     private void Animate(bool enabled)
@@ -153,7 +188,7 @@ public sealed partial class SceneControl : FrameworkElement
         var scale = Math.Min(ActualWidth / 1920, ActualHeight / 1080);
         dc.PushTransform(new MatrixTransform(scale, 0, 0, scale, (ActualWidth - 1920 * scale) / 2, (ActualHeight - 1080 * scale) / 2));
         dc.PushClip(new RectangleGeometry(StageArt.Board));
-        var scene = Editing ?? (f.ShowIntro || f.Phase == ScenePhase.Intro ? StageScene.Intro : StageScene.Draw);
+        var scene = CurrentScene;
         var design = _card ?? Controller.Design(scene);
         var theme = design.Style.Theme;
         var phase = sample ? ScenePhase.Winner : f.Phase;

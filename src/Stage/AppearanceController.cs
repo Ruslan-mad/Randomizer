@@ -53,8 +53,13 @@ public sealed class AppearanceController : IDisposable
         Frame = frame ?? new();
         foreach (var scene in Enum.GetValues<StageScene>())
             _designs[scene] = SceneDesign.BuiltIn(scene, Frame.Theme);
-        _save.Tick += (_, _) => Flush();
+        _save.Tick += (_, _) =>
+        {
+            Flush();
+            StageArt.PrepareNeonDigits(Design(StageScene.Draw));
+        };
         Load();
+        StageArt.PrepareNeonDigits(Design(StageScene.Draw));
         Frame.Theme = GetStyle(StageScene.Draw).Theme;
         Frame.PropertyChanged += OnFrameChanged;
         foreach (var (scene, design) in _designs.ToArray())

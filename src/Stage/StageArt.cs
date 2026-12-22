@@ -5,13 +5,13 @@ using System.Windows.Media.Imaging;
 
 namespace Randomizer.Stage;
 
-internal static class StageArt
+internal static partial class StageArt
 {
     internal static readonly Rect Board = new(0, 0, 1920, 1080);
     private static readonly Dictionary<SceneTheme, BitmapSource> Backgrounds = [];
     private static readonly Dictionary<string, SolidColorBrush> BrushesByColor = [];
     private static readonly Dictionary<(string Text, string Font, bool Bold, bool Italic, double Tracking, double Line, int Align), Geometry> Shapes = [];
-    private static readonly Dictionary<(StageLayer, Geometry), DrawingGroup> Paint = [];
+    private static readonly Dictionary<(StageLayer, Geometry, bool RasterHalo), DrawingGroup> Paint = [];
     private static readonly Brush Gold = Freeze(new LinearGradientBrush(new GradientStopCollection {
         new(Color.FromRgb(255,235,156), 0), new(Color.FromRgb(255,248,203), .28),
         new(Color.FromRgb(255,232,159), .45), new(Color.FromRgb(221,162,77), .63),
@@ -152,21 +152,23 @@ internal static class StageArt
         var width = Math.Min(w, h * bounds.Width / bounds.Height * (layer.FontFamily == SceneDesign.NeonFont ? 1.07 : 1.2));
         if (layer.FontFamily == SceneDesign.GoldFont) width = digit == 1 ? w * .72 : w;
         if (layer.FontFamily == SceneDesign.NeonFont) width = digit == 1 ? w * .62 : w;
-        Draw(dc, g, layer, x, y, width, h);
+        Draw(dc, g, layer, x, y, width, h, layer.FontFamily == SceneDesign.NeonFont);
     }
 
-    private static void Draw(DrawingContext dc, Geometry geometry, StageLayer layer, double x, double y, double w, double h)
+    private static void Draw(DrawingContext dc, Geometry geometry, StageLayer layer, double x, double y, double w, double h, bool neonDigit = false)
     {
         var b = BoundsOf(geometry);
         if (w <= 0 || h <= 0 || b.Width <= 0 || b.Height <= 0) return;
-        var key = (layer, geometry);
+        var unit = b.Height / Math.Max(1, layer.FontSize * .7);
+        var rasterHalo = neonDigit && layer.Glow > 0
+            ? GetNeonHalo(geometry, layer, layer.Glow * unit) : null;
+        var key = (layer, geometry, rasterHalo != null);
         if (!Paint.TryGetValue(key, out var art))
         {
             if (Paint.Count > 240) Paint.Clear();
             art = new DrawingGroup();
             using (var ctx = art.Open())
             {
-                var unit = b.Height / Math.Max(1, layer.FontSize * .7);
                 Brush fill = layer.Gold ? Gold : layer.EndColor == null ? Ink(layer.Color) :
                     new LinearGradientBrush(Ink(layer.Color).Color, Ink(layer.EndColor).Color, 90);
                 if (layer.Shadow > 0)
@@ -177,17 +179,13 @@ internal static class StageArt
                     ctx.DrawGeometry(Ink(layer.ShadowColor), null, geometry);
                     ctx.Pop();
                 }
-                if (layer.Glow > 0)
+                if (rasterHalo != null) ctx.DrawDrawing(rasterHalo);
+                else if (layer.Glow > 0)
                 {
                     if (layer.FontFamily == SceneDesign.NeonFont)
-                    {
-                        ctx.PushTransform(new TranslateTransform(8, 5));
-                        Halo(ctx, geometry, Ink("#BD00FF"), layer.Glow * unit * 1.35);
-                        ctx.Pop();
-                        ctx.PushTransform(new TranslateTransform(-7, -3));
-                    }
-                    Halo(ctx, geometry, Ink(layer.GlowColor), layer.Glow * unit);
-                    if (layer.FontFamily == SceneDesign.NeonFont) ctx.Pop();
+                        DrawNeonHalo(ctx, geometry, Ink(layer.GlowColor), layer.Glow * unit);
+                    else
+                        Halo(ctx, geometry, Ink(layer.GlowColor), layer.Glow * unit);
                 }
                 var border = layer.Stroke > 0 ? new Pen(Ink(layer.StrokeColor), layer.Stroke * unit) { LineJoin = PenLineJoin.Round } : null;
                 ctx.DrawGeometry(fill, border, geometry);
@@ -198,6 +196,16 @@ internal static class StageArt
         var ky = h / b.Height;
         dc.PushTransform(new MatrixTransform(kx, 0, 0, ky, x - w / 2 - kx * b.Left, y - h / 2 - ky * b.Top));
         dc.DrawDrawing(art);
+        dc.Pop();
+    }
+
+    private static void DrawNeonHalo(DrawingContext dc, Geometry geometry, Brush brush, double radius)
+    {
+        dc.PushTransform(new TranslateTransform(8, 5));
+        Halo(dc, geometry, Ink("#BD00FF"), radius * 1.35);
+        dc.Pop();
+        dc.PushTransform(new TranslateTransform(-7, -3));
+        Halo(dc, geometry, brush, radius);
         dc.Pop();
     }
 

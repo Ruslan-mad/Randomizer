@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using Randomizer.Stage;
@@ -62,12 +63,15 @@ internal static partial class Program
         Check(!Frame.ShowIntro, "Выбор заставки в редакторе не меняет эфир.");
         Press("Розыгрыш");
         Press("Заголовок");
+        var themeCards = Descendants<UniformGrid>(editor).Single(grid =>
+            grid.Rows == 1 && grid.Columns == 4 && Descendants<SceneControl>(grid).Count() == 4);
         Capture("13-text-editor");
         var heading = Descendants<TextBox>(editor).Single(t => t.AcceptsReturn);
         heading.Text = "Мой розыгрыш";
         Check(c.GetLayers(StageScene.Draw).Any(l => l.Text == heading.Text), "Редактор передаёт правку заголовка в сцену.");
         Icon("Отменить • Ctrl+Z");
         Check(c.Design(StageScene.Draw) == draw, "Кнопка отмены восстановила сцену.");
+        Check(Descendants<UniformGrid>(editor).Contains(themeCards), "Отмена правки текста сохраняет карточки той же темы.");
         Press("Сохранить шаблон");
         Press("Сохранить");
         Check(c.Templates.Count == 1, "Шаблон создан в менеджере.");
