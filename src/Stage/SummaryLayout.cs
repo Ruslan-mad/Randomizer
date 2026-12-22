@@ -32,7 +32,7 @@ public static class SummaryLayout
     {
         digits = Math.Clamp(digits, 1, 9);
         var area = DisplayArea(layer);
-        var style = layer ?? SceneDesign.BuiltIn(StageScene.Draw, SceneTheme.Premium).Layers
+        var style = layer ?? SceneDesign.BuiltIn(StageScene.Summary, SceneTheme.Premium).Layers
             .First(candidate => candidate.Kind == "Number");
         double ratio = style.FontFamily == SceneDesign.GoldFont ? .78 :
             style.FontFamily == SceneDesign.NeonFont ? 1.19 : .84;

@@ -48,12 +48,12 @@ internal static partial class StageArt
             try
             {
                 var image = control.Image(style.File);
-                dc.DrawImage(image, Fit(image.PixelWidth, image.PixelHeight, Board, style.Cover));
+                dc.DrawImage(image, MediaBounds(image.PixelWidth, image.PixelHeight, style));
             }
             catch (Exception) { /* Ошибки файлов сообщает редактор при проверке оформления. */ }
         }
         else if (control.Player(style) is { NaturalVideoWidth: > 0 } player)
-            dc.DrawVideo(player, Fit(player.NaturalVideoWidth, player.NaturalVideoHeight, Board, style.Cover));
+            dc.DrawVideo(player, MediaBounds(player.NaturalVideoWidth, player.NaturalVideoHeight, style));
         else if (style.Background is Backdrop.Theme or Backdrop.Video && style.Theme != SceneTheme.Minimal)
         {
             if (!Backgrounds.TryGetValue(style.Theme, out var background))
@@ -77,6 +77,13 @@ internal static partial class StageArt
         if (GeometryBounds.TryGetValue(geometry, out var bounds)) return bounds;
         if (GeometryBounds.Count >= 256) GeometryBounds.Clear();
         return GeometryBounds[geometry] = geometry.Bounds;
+    }
+
+    internal static Rect MediaBounds(double width, double height, StageStyle style)
+    {
+        var bounds = Fit(width, height, Board, style.Cover);
+        bounds.Offset(style.OffsetX, style.OffsetY);
+        return bounds;
     }
 
     internal static Rect Fit(double width, double height, Rect bounds, bool cover = false)

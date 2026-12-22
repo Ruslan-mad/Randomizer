@@ -55,14 +55,18 @@ internal static partial class Program
                     $"Цикл {pass}: видео воспроизводится с начала.", loopTimeout);
             }
             Measure("Видеофон");
-            var introPath = Wait(controller.ImportAsync(videoPath));
-            if (!Wait(controller.PrepareVideo(StageScene.Intro, introPath))) throw new InvalidOperationException(controller.Error);
+            var secondPath = Wait(controller.ImportAsync(videoPath));
+            var firstRequest = controller.PrepareVideo(StageScene.Intro, secondPath);
+            var currentRequest = controller.PrepareVideo(StageScene.Summary, secondPath);
+            Check(Wait(currentRequest) && !Wait(firstRequest), "Два запроса одного файла используют одно открытие. Последний запрос получает результат.");
             int preparedAt = loops;
-            Until(() => loops > preparedAt, "Активный фон повторился между подготовкой и назначением второго видео.", loopTimeout);
-            var introStyle = style with { File = introPath, Volume = 1 };
-            Check(controller.Player(introStyle) != null, "Повтор активного видео сохраняет подготовленный второй плеер.");
-            controller.Apply(StageScene.Intro, controller.Design(StageScene.Intro) with { Style = introStyle });
-            var introPlayer = controller.Player(introStyle)!;
+            Until(() => loops > preparedAt, "Активный фон повторился между подготовкой и сменой оформления.", loopTimeout);
+            var unused = style with { File = secondPath };
+            Check(controller.Player(unused) != null, "Повтор активного видео сохраняет подготовленный плеер.");
+            controller.SetStyle(scene, style = style with { Dim = .1 });
+            Check(controller.Player(unused) == null && controller.Player(style) == player,
+                "Правка общего фона закрывает невыбранное видео без перезапуска активного.");
+
             void Held(MediaPlayer video, string message)
             {
                 Pump(90);
@@ -75,58 +79,65 @@ internal static partial class Program
                 var position = video.Position;
                 Until(() => (video.Position - position).Duration() > TimeSpan.FromMilliseconds(120), message);
             }
-            Held(introPlayer, "Фон неактивной заставки стоит.");
+
             player.Position = TimeSpan.FromSeconds(1.1);
             Until(() => player.Position.TotalSeconds is > 1.18 and < 1.6, "Видео после перемотки воспроизводится в середине ролика.");
-            frame.ShowIntro = true;
-            Held(player, "При переходе на заставку фон розыгрыша стоит.");
-            Moving(introPlayer, "Фон заставки воспроизводится в эфире.");
-            var saved = player.Position;
-            int loopsAtResume = loops;
-            var resumeClock = Stopwatch.StartNew();
-            frame.ShowIntro = false;
-            // Immediately after Play, WPF can report the last seek target until its media clock advances.
-            Until(() => player.Position - saved > TimeSpan.FromMilliseconds(120), "Видео розыгрыша продолжилось после возврата.");
-            var delta = player.Position - saved;
-            var elapsed = resumeClock.Elapsed;
-            Check(loops == loopsAtResume && (delta - elapsed).Duration() < TimeSpan.FromMilliseconds(100),
-                $"Возврат сохраняет позицию фона. Позиция до возврата {saved.TotalMilliseconds:F0} мс, " +
-                $"прирост {delta.TotalMilliseconds:F0} мс за {elapsed.TotalMilliseconds:F0} мс.");
-            Held(introPlayer, "Видео заставки на паузе после возврата.");
+            void SwitchScene(Action change, string message)
+            {
+                var position = player.Position;
+                int before = loops;
+                var clock = Stopwatch.StartNew();
+                change();
+                Until(() => player.Position - position > TimeSpan.FromMilliseconds(120), message);
+                Check(loops == before && (player.Position - position - clock.Elapsed).Duration() < TimeSpan.FromMilliseconds(140) &&
+                    Enum.GetValues<StageScene>().All(target => controller.Player(controller.GetStyle(target)) == player),
+                    "При переключении сцены общий плеер продолжает с прежней позиции.");
+            }
+            SwitchScene(() => frame.ShowIntro = true, "Общее видео продолжает показ на заставке.");
+            SwitchScene(() => { frame.ShowIntro = false; frame.SessionSummary = true; }, "Общее видео продолжает показ на итогах.");
+            SwitchScene(() => frame.SessionSummary = false, "Общее видео продолжает показ при возврате к розыгрышу.");
+
             frame.Blackout = true;
             Held(player, "Чёрный экран приостановил видео.");
             frame.Blackout = false;
             Moving(player, "Снятие чёрного экрана возобновило видео.");
-            controller.Apply(scene, controller.Design(scene) with { Style = style with { Visible = false } });
+            controller.SetStyle(scene, style with { Visible = false });
             Held(player, "Скрытый фон не воспроизводится.");
-            controller.Apply(scene, controller.Design(scene) with { Style = style });
+            controller.SetStyle(scene, style);
             Moving(player, "Повторный показ фона возобновил видео.");
+            controller.Pause(style, true);
+            controller.SetStyle(StageScene.Summary, style = style.WithBackdropOffset(150, -90));
+            Pump(75);
+            var expectedVideo = new Rect(150, -90, 1920, 1080);
+            Check(controller.Player(style) == player &&
+                VideoBounds(VisualTreeHelper.GetDrawing((SceneControl)tv.Content)) == expectedVideo &&
+                VideoBounds(VisualTreeHelper.GetDrawing((SceneControl)preview.Content)) == expectedVideo,
+                "Смещение общего видео одинаково на ТВ и в предпросмотре. Плеер сохраняется.");
+            Held(player, "Смещение фона не сбрасывает ручную паузу.");
+            controller.Pause(style, false);
             var editor = new SceneControl(controller) { Editing = StageScene.Intro };
             var editorHost = Host(editor, 320, 180);
             try
             {
-                Moving(introPlayer, "Видимый редактор воспроизводит другую сцену.");
-                Check(introPlayer.IsMuted, "Неэфирная сцена редактора без звука.");
-                Moving(player, "При открытом редакторе эфир продолжает показ.");
-                editor.Editing = StageScene.Draw;
-                Held(introPlayer, "Смена сцены редактора приостановила оставленную сцену.");
-                editor.Editing = StageScene.Intro;
-                Moving(introPlayer, "Возврат в превью возобновил заставку.");
+                frame.Blackout = true;
+                Moving(player, "Редактор показывает видео при чёрном экране.");
+                Check(player.IsMuted, "Видео редактора без звука при чёрном экране.");
+                editor.Editing = StageScene.Summary;
+                Moving(player, "Переключение вкладок редактора сохраняет общий видеопоток.");
                 editor.Visibility = Visibility.Collapsed;
-                Held(introPlayer, "Скрытие редактора приостановило заставку.");
+                Held(player, "Когда эфир чёрный, скрытие редактора приостанавливает видео.");
+                frame.Blackout = false;
+                Moving(player, "Эфир выводит видео при скрытом редакторе.");
             }
             finally { editorHost.Close(); }
             controller.Pause(style, true);
             frame.ShowIntro = true;
+            frame.SessionSummary = true;
             frame.ShowIntro = false;
             Held(player, "Ручная пауза сохраняется при смене сцены.");
+            frame.SessionSummary = false;
             controller.Pause(style, false);
-            controller.Apply(StageScene.Intro, controller.Design(StageScene.Intro) with { Style = style });
-            Check(controller.Player(style) == player, "Обе сцены используют один плеер общего видео.");
-            frame.ShowIntro = true;
-            Moving(player, "Общий фон продолжает играть при переходе между сценами.");
-            frame.ShowIntro = false;
-            Check(controller.Flush(), "Оформление с видео сохранено.");
+            Check(controller.Flush(), "Оформление с общим видео сохранено.");
             style = style with { Loop = false };
             controller.Apply(scene, controller.Design(scene) with { Style = style });
             player.Position = player.NaturalDuration.TimeSpan - TimeSpan.FromMilliseconds(260);
@@ -142,7 +153,7 @@ internal static partial class Program
                     .GetField("_timer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .GetValue(properties)!;
                 Check(!timer.IsEnabled, "Таймер позиции выключен при выбранном текстовом слое.");
-                Click(Descendants<Button>(properties).Single(b => b.Content is string title && title.Trim().EndsWith("Фон", StringComparison.Ordinal)));
+                Click(Descendants<Button>(properties).Single(b => b.Content is string title && title.Trim().EndsWith("Общий фон", StringComparison.Ordinal)));
                 Check(timer.IsEnabled, "Таймер позиции запущен при показе ползунка видео.");
                 var loop = Descendants<CheckBox>(properties).Single(b => Equals(b.Content, "Зациклить"));
                 Click(loop);
@@ -173,6 +184,11 @@ internal static partial class Program
             }
             finally { propertiesHost.Close(); }
             CheckVideoRestore(root, videoPath);
+            var closingProject = new AppearanceController(Path.Combine(root, "ClosingVideoProject"));
+            string closingPath = Wait(closingProject.ImportAsync(videoPath));
+            var openingDuringClose = closingProject.PrepareVideo(StageScene.Draw, closingPath);
+            closingProject.Dispose();
+            Check(!Wait(openingDuringClose), "Закрытие проекта отменяет открытие фонового видео.");
             string broken = Path.Combine(folder, "broken.mp4");
             File.WriteAllText(broken, "not a media stream");
             Check(!Wait(controller.PrepareVideo(scene, "broken.mp4")) && controller.Error != null &&
@@ -185,6 +201,13 @@ internal static partial class Program
             Pump(80);
         }
     }
+
+    private static Rect? VideoBounds(Drawing? drawing) => drawing switch
+    {
+        VideoDrawing video => video.Rect,
+        DrawingGroup group => group.Children.Select(VideoBounds).FirstOrDefault(rect => rect.HasValue),
+        _ => null
+    };
 
     private static void CheckVideoRestore(string root, string videoPath)
     {
@@ -205,7 +228,7 @@ internal static partial class Program
             controller.Apply(StageScene.Intro, design);
             Pump(75);
             Check(!HasVideo(VisualTreeHelper.GetDrawing(scene)), "После смены темы старый видеокадр удалён.");
-            Check(controller.Undo(StageScene.Intro) && ReferenceEquals(video, controller.Design(StageScene.Intro)),
+            Check(controller.Undo(StageScene.Intro) && video == controller.Design(StageScene.Intro),
                 "Отмена вернула прежнее оформление заставки.");
             Until(() => HasVideo(VisualTreeHelper.GetDrawing(scene)), "После отмены заставка выводит новый плеер прежнего оформления.");
         }

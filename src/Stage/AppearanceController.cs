@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.IO;
-using System.Text.Json;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -8,38 +7,35 @@ using System.Windows.Threading;
 namespace Randomizer.Stage;
 
 /// <summary>Редактирование и воспроизведение не изменяют состояние розыгрыша.</summary>
-public sealed class AppearanceController : IDisposable
+public sealed partial class AppearanceController : IDisposable
 {
-    private sealed record Settings(SceneDesign Draw, SceneDesign Intro, List<SceneTemplate> Templates, int NudgeStep);
-    private sealed class History
-    {
-        public readonly List<SceneDesign> Undo = [], Redo = [];
-        public object? Gesture;
-    }
-
+    private static readonly StageScene[] Scenes = Enum.GetValues<StageScene>();
     private readonly Dictionary<StageScene, SceneDesign> _designs = [];
-    private readonly Dictionary<StageScene, History> _history = new() { [StageScene.Draw] = new(), [StageScene.Intro] = new() };
     private readonly Dictionary<string, BitmapSource> _images = [];
     private readonly Dictionary<string, MediaPlayer> _players = [];
-    private readonly Dictionary<StageScene, int> _versions = [];
+    private readonly Dictionary<string, Task<bool>> _opening = [];
+    private readonly HashSet<MediaPlayer> _openingPlayers = [];
+    private readonly CancellationTokenSource _mediaLifetime = new();
+    private int _videoVersion;
+    private string? _requestedVideo;
     private readonly HashSet<string> _paused = [], _playing = [], _ended = [];
     private readonly Dictionary<SceneControl, StageScene> _editorPreviews = [];
-    private readonly List<SceneTemplate> _templates = [];
     private readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private bool _dirty, _disposed;
     private bool _preserveOriginal, _keepMigrationBackup;
-    private Settings? _backup;
+    private ThemeSettings? _backup;
     public bool RecoveryAvailable => _backup != null;
     private int _step = 1;
     private string? _mediaError, _saveError;
-    public string? Error => _saveError ?? _mediaError;
+    public string? Error => _saveError ?? _themeError ?? _mediaError;
     public bool SaveFailed => _saveError != null;
     public string DataPath { get; }
     public SceneFrame Frame { get; }
     public event EventHandler? Changed;
-    public IReadOnlyList<SceneTemplate> Templates => _templates;
+    public event Action? Persisted;
     public SceneDesign Design(StageScene scene) => _designs[scene];
-    public StageStyle GetStyle(StageScene scene) => _designs[scene].Style;
+    public StageStyle SharedStyle => Design(StageScene.Draw).Style;
+    public StageStyle GetStyle(StageScene scene) => Design(scene).Style;
     public IReadOnlyList<StageLayer> GetLayers(StageScene scene) => _designs[scene].Layers;
     public int NudgeStep
     {
@@ -47,42 +43,52 @@ public sealed class AppearanceController : IDisposable
         set { _step = Math.Clamp(value, 1, 100); ScheduleSave(); }
     }
 
-    public AppearanceController(string dataPath, SceneFrame? frame = null)
+    public AppearanceController(string dataPath, SceneFrame? frame = null, string? libraryPath = null)
     {
         DataPath = Path.GetFullPath(dataPath);
+        _libraryPath = libraryPath == null ? null : Path.GetFullPath(libraryPath);
         Frame = frame ?? new();
-        foreach (var scene in Enum.GetValues<StageScene>())
-            _designs[scene] = SceneDesign.BuiltIn(scene, Frame.Theme);
+        _layerHistory = Scenes.ToDictionary(scene => scene, _ => new History<StageLayer[]>());
+        CurrentBuiltIn = Frame.Theme;
+        _builtInBaseline = ThemeDesign.BuiltIn(Frame.Theme);
+        InstallDesign(_builtInBaseline);
         _save.Tick += (_, _) =>
         {
             Flush();
             StageArt.PrepareNeonDigits(Design(StageScene.Draw));
         };
         Load();
+        if (_libraryPath != null) LoadLibrary();
         StageArt.PrepareNeonDigits(Design(StageScene.Draw));
-        Frame.Theme = GetStyle(StageScene.Draw).Theme;
         Frame.PropertyChanged += OnFrameChanged;
-        foreach (var (scene, design) in _designs.ToArray())
-        {
-            if (design.Style is { Background: Backdrop.Video, File: { } path })
-                _ = RestoreVideo(scene, path);
-        }
+        EnsureSharedVideo();
     }
 
     public void Apply(StageScene scene, SceneDesign design, object? gesture = null)
     {
-        var before = _designs[scene];
-        if (before == design) return;
-        var history = _history[scene];
-        if (gesture == null || history.Gesture != gesture)
+        var before = Design(scene);
+        var style = design.Style.WithBackdropOffset(design.Style.OffsetX, design.Style.OffsetY);
+        if (!ReferenceEquals(style, design.Style)) design = design with { Style = style };
+        bool changedStyle = SharedStyle != style;
+        bool changedLayers = !before.Layers.SequenceEqual(design.Layers);
+        if (!changedStyle && !changedLayers) return;
+        if (changedStyle)
         {
-            history.Undo.Add(before);
-            if (history.Undo.Count > 100) history.Undo.RemoveAt(0);
+            _styleHistory.Record(SharedStyle, gesture, ++_historyOrder, scene);
+            InstallStyle(design.Style);
         }
-        history.Gesture = gesture;
-        history.Redo.Clear();
-        Replace(scene, design.WithUniqueLayerIds(scene));
+        if (changedLayers)
+        {
+            _layerHistory[scene].Record(before.Layers, gesture, ++_historyOrder, scene);
+            _designs[scene] = design.WithUniqueLayerIds(scene);
+        }
+        ScheduleSave();
     }
+
+    public void SetStyle(StageStyle style, object? gesture = null) => SetStyle(StageScene.Draw, style, gesture);
+
+    public void SetStyle(StageScene scene, StageStyle style, object? gesture = null) =>
+        Apply(scene, Design(scene) with { Style = style }, gesture);
 
     public void SetLayer(StageScene scene, StageLayer layer, object? gesture = null)
     {
@@ -97,50 +103,64 @@ public sealed class AppearanceController : IDisposable
 
     public bool Undo(StageScene scene, bool redo = false)
     {
-        var h = _history[scene];
-        var (from, to) = redo ? (h.Redo, h.Undo) : (h.Undo, h.Redo);
-        if (from.Count == 0) return false;
-        h.Gesture = null;
-        to.Add(Design(scene));
-        var last = from[^1];
-        from.RemoveAt(from.Count - 1);
-        Replace(scene, last);
+        var layers = _layerHistory[scene];
+        long styleOrder = _styleHistory.Next(redo, scene), layerOrder = layers.Next(redo, scene);
+        if (styleOrder == 0 && layerOrder == 0) return false;
+        if (styleOrder > layerOrder)
+            InstallStyle(_styleHistory.Take(redo, SharedStyle, ++_historyOrder));
+        else
+            _designs[scene] = Design(scene) with { Layers = layers.Take(redo, Design(scene).Layers, ++_historyOrder) };
+        ScheduleSave();
         return true;
     }
 
-    private void Replace(StageScene scene, SceneDesign design)
+    private void InstallDesign(ThemeDesign design)
     {
-        var previous = GetStyle(scene);
-        _designs[scene] = design;
-        if (scene == StageScene.Draw) Frame.Theme = design.Style.Theme;
-        if (previous != design.Style)
-        {
-            _versions[scene] = _versions.GetValueOrDefault(scene) + 1;
-            if (design.Style is { Background: Backdrop.Video, File: { } path } && !_players.ContainsKey(path))
-                _ = RestoreVideo(scene, path);
-            SyncPlayers();
-        }
-        ScheduleSave();
+        var previous = _designs.Count == 0 ? null : SharedStyle;
+        foreach (var scene in Scenes) _designs[scene] = design.Scene(scene);
+        Frame.Theme = design.Style.Theme;
+        if (!SameVideoState(previous, design.Style)) OnStyleChanged();
     }
 
-    public void SaveTemplate(StageScene scene, string name, SceneTemplate? source = null)
+    private void InstallStyle(StageStyle style)
     {
-        _templates.Add(new(Guid.NewGuid(), name.Trim(), scene, source?.Design.WithUniqueLayerIds(scene) ?? Design(scene)));
-        ScheduleSave();
+        var previous = SharedStyle;
+        if (previous == style) return;
+        foreach (var scene in Scenes) _designs[scene] = Design(scene) with { Style = style };
+        Frame.Theme = style.Theme;
+        if (!SameVideoState(previous, style)) OnStyleChanged();
+        else CancelUnassignedVideo();
     }
 
-    public void UpdateTemplate(SceneTemplate template, string? name)
+    private static bool SameVideoState(StageStyle? first, StageStyle second) =>
+        first != null && first.Background == second.Background && first.File == second.File &&
+        first.Visible == second.Visible && first.Loop == second.Loop && first.Volume == second.Volume;
+
+    private void CancelUnassignedVideo()
     {
-        var index = _templates.FindIndex(t => t.Id == template.Id);
-        if (index < 0) return;
-        if (name == null) _templates.RemoveAt(index);
-        else _templates[index] = template with { Name = name.Trim(), Design = template.Design.WithUniqueLayerIds(template.Scene) };
-        ScheduleSave();
+        if (_requestedVideo == null || AssignedVideo(_requestedVideo) != null) return;
+        _videoVersion++;
+        _requestedVideo = null;
+        SyncPlayers();
+    }
+
+    private void OnStyleChanged()
+    {
+        _videoVersion++;
+        _requestedVideo = null;
+        SyncPlayers();
+        EnsureSharedVideo();
+    }
+
+    private void EnsureSharedVideo()
+    {
+        if (SharedStyle is { Background: Backdrop.Video, File: { } path } && !_players.ContainsKey(path) && _requestedVideo != path)
+            _ = PrepareVideo(path);
     }
 
     private void OnFrameChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(SceneFrame.ShowIntro) or nameof(SceneFrame.Blackout) or nameof(SceneFrame.Phase))
+        if (e.PropertyName is nameof(SceneFrame.ShowIntro) or nameof(SceneFrame.Blackout) or nameof(SceneFrame.Phase) or nameof(SceneFrame.SessionSummary))
             SyncPlayers();
     }
 
@@ -150,21 +170,18 @@ public sealed class AppearanceController : IDisposable
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    private string Resolve(string file)
-    {
-        var full = Path.GetFullPath(file, DataPath);
-        if (Path.IsPathRooted(file) || !full.StartsWith(Path.TrimEndingDirectorySeparator(DataPath) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Путь к файлу за пределами Data.");
-        if (!File.Exists(full)) throw new FileNotFoundException($"Не найден файл {file}.");
-        return full;
-    }
+    private string Resolve(string file) => ResolveOwnedFile(DataPath, file);
 
     internal async Task<string> ImportAsync(string source)
     {
-        var folder = Path.Combine("Media", Guid.NewGuid().ToString("N"));
-        var relative = Path.Combine(folder, Path.GetFileName(source));
-        Directory.CreateDirectory(Path.Combine(DataPath, folder));
-        await Task.Run(() => File.Copy(source, Path.Combine(DataPath, relative)));
+        if (_disposed) throw new ObjectDisposedException(nameof(AppearanceController));
+        var relative = NewMediaPath(DataPath, Path.GetFileName(source));
+        var token = _mediaLifetime.Token;
+        await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        await using var output = new FileStream(Path.Combine(DataPath, relative), FileMode.CreateNew,
+            FileAccess.Write, FileShare.None, 81920, useAsync: true);
+        await input.CopyToAsync(output, token);
+        token.ThrowIfCancellationRequested();
         return relative;
     }
 
@@ -227,12 +244,46 @@ public sealed class AppearanceController : IDisposable
     }
 
     // Замена возможна только после успешного открытия и проверки видеопотока.
-    internal async Task<bool> PrepareVideo(StageScene scene, string path)
+    internal Task<bool> PrepareVideo(StageScene scene, string path) => PrepareVideo(path);
+
+    private async Task<bool> PrepareVideo(string path)
     {
+        if (_disposed) return false;
+        int version = ++_videoVersion;
+        _requestedVideo = path;
+        SyncPlayers();
         if (_players.ContainsKey(path)) return true;
-        var version = _versions.GetValueOrDefault(scene) + 1;
-        _versions[scene] = version;
+        if (!_opening.TryGetValue(path, out var pending))
+        {
+            pending = OpenVideo(path);
+            _opening.Add(path, pending);
+        }
+        try
+        {
+            bool opened = await pending;
+            return !_disposed && version == _videoVersion && opened;
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && version == _videoVersion)
+                Report($"Не удалось открыть «{Path.GetFileName(path)}». Проверьте файл и видеокодек. {ex.Message}");
+            return false;
+        }
+        finally
+        {
+            if (_opening.GetValueOrDefault(path) == pending) _opening.Remove(path);
+            if (version == _videoVersion && !_players.ContainsKey(path))
+            {
+                _requestedVideo = null;
+                SyncPlayers();
+            }
+        }
+    }
+
+    private async Task<bool> OpenVideo(string path)
+    {
         var player = new MediaPlayer { ScrubbingEnabled = true, Volume = 0, IsMuted = true };
+        _openingPlayers.Add(player);
         var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         player.MediaOpened += (_, _) => signal.TrySetResult();
         player.MediaFailed += (_, e) =>
@@ -245,11 +296,10 @@ public sealed class AppearanceController : IDisposable
         try
         {
             player.Open(new Uri(Resolve(path)));
-            await signal.Task.WaitAsync(TimeSpan.FromSeconds(15));
-            if (_disposed || version != _versions[scene]) return false;
+            await signal.Task.WaitAsync(TimeSpan.FromSeconds(15), _mediaLifetime.Token);
+            if (_disposed || _requestedVideo != path && AssignedVideo(path) == null) return false;
             if (!player.HasVideo || player.NaturalVideoWidth == 0)
                 throw new InvalidDataException("Нет поддерживаемой видеодорожки.");
-            if (_players.ContainsKey(path)) return true;
             player.MediaEnded += (_, _) =>
             {
                 if (_disposed || _players.GetValueOrDefault(path) != player) return;
@@ -257,25 +307,19 @@ public sealed class AppearanceController : IDisposable
                 SyncPlayer(path, player);
             };
             _players.Add(path, player);
+            if (AssignedVideo(path) != null)
+            {
+                SyncPlayer(path, player);
+                Changed?.Invoke(this, EventArgs.Empty);
+            }
             return true;
         }
-        catch (Exception ex)
+        finally
         {
-            if (!_disposed && version == _versions[scene])
-                Report($"Не удалось открыть «{Path.GetFileName(path)}». Проверьте файл и видеокодек. {ex.Message}");
-            return false;
+            _openingPlayers.Remove(player);
+            if (!_disposed && _players.GetValueOrDefault(path) != player) player.Close();
         }
-        finally { if (_players.GetValueOrDefault(path) != player) player.Close(); }
     }
-
-    private async Task RestoreVideo(StageScene scene, string path)
-    {
-        if (!await PrepareVideo(scene, path)) return;
-        SyncPlayers();
-        Changed?.Invoke(this, EventArgs.Empty);
-    }
-
-    private StageScene Active => Frame.ShowIntro || Frame.Phase == ScenePhase.Intro ? StageScene.Intro : StageScene.Draw;
 
     internal void SetEditorPreview(SceneControl preview, StageScene? scene)
     {
@@ -289,18 +333,18 @@ public sealed class AppearanceController : IDisposable
         SyncPlayers();
     }
 
-    private StageStyle? AssignedVideo(string path) => _designs.Values.Select(d => d.Style)
-        .FirstOrDefault(s => s.Background == Backdrop.Video && s.File == path);
+    private StageStyle? AssignedVideo(string path) =>
+        SharedStyle.Background == Backdrop.Video && SharedStyle.File == path ? SharedStyle : null;
 
     private StageStyle? LiveVideo(string path)
     {
-        var active = GetStyle(Active);
+        var active = SharedStyle;
         return !Frame.Blackout && Frame.Phase != ScenePhase.Black && active.Visible &&
             active.Background == Backdrop.Video && active.File == path ? active : null;
     }
 
-    private StageStyle? VisibleVideo(string path) => LiveVideo(path) ?? _editorPreviews.Values.Select(GetStyle)
-        .FirstOrDefault(s => s.Visible && s.Background == Backdrop.Video && s.File == path);
+    private StageStyle? VisibleVideo(string path) => LiveVideo(path) ??
+        (_editorPreviews.Count != 0 && AssignedVideo(path) is { Visible: true } style ? style : null);
 
     private void ForgetPlayer(string path, MediaPlayer player)
     {
@@ -316,7 +360,7 @@ public sealed class AppearanceController : IDisposable
     {
         foreach (var (path, player) in _players.ToArray())
         {
-            if (AssignedVideo(path) == null)
+            if (AssignedVideo(path) == null && _requestedVideo != path)
             {
                 ForgetPlayer(path, player);
                 continue;
@@ -344,120 +388,17 @@ public sealed class AppearanceController : IDisposable
         else if (_playing.Remove(path)) player.Pause();
     }
 
-    private string SettingsPath => Path.Combine(DataPath, "appearance.json");
-    private void ScheduleSave()
-    {
-        _dirty = true;
-        _save.Stop();
-        _save.Start();
-        Changed?.Invoke(this, EventArgs.Empty);
-    }
-
-    public bool Flush()
-    {
-        _save.Stop();
-        if (!_dirty) return !SaveFailed;
-        var path = SettingsPath;
-        var last = _saveError;
-        try
-        {
-            Directory.CreateDirectory(DataPath);
-            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(new Settings(
-                Design(StageScene.Draw), Design(StageScene.Intro), _templates, _step)));
-            if (File.Exists(path))
-            {
-                var previous = _preserveOriginal ? path + "." + Guid.NewGuid().ToString("N") + ".corrupt" : _keepMigrationBackup ? null : path + ".bak";
-                File.Replace(path + ".tmp", path, previous);
-                _preserveOriginal = _keepMigrationBackup = false;
-            }
-            else { File.Move(path + ".tmp", path); File.Copy(path, path + ".bak", true); }
-            _dirty = false;
-            _saveError = null;
-        }
-        catch (Exception ex) { _saveError = $"Оформление не сохранено. Проверьте запись в Data. {ex.Message}"; }
-        if (last != _saveError) Changed?.Invoke(this, EventArgs.Empty);
-        return !SaveFailed;
-    }
-
-    private void Load()
-    {
-        foreach (var path in new[] { SettingsPath, SettingsPath + ".bak" })
-        {
-            if (!File.Exists(path)) continue;
-            try
-            {
-                var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? throw new InvalidDataException();
-                foreach (var d in new[] { s.Draw, s.Intro }.Concat(s.Templates.Select(t => t.Design)))
-                {
-                    if (!Enum.IsDefined(d.Style.Theme) || !Enum.IsDefined(d.Style.Background) || d.Layers.Any(l =>
-                            l != l.Contained() || l.Name == null || l.Text == null || string.IsNullOrEmpty(l.FontFamily)))
-                        throw new InvalidDataException("Повреждены параметры слоёв.");
-                }
-                if (s.Draw.Layers.Count(l => l.Kind == "Number") != 1) throw new InvalidDataException();
-                ValidateImages(s.Draw);
-                ValidateImages(s.Intro);
-                if (path == SettingsPath)
-                {
-                    Settings? prior = null;
-                    string backupPath = path + ".bak";
-                    bool duplicateIntro = s.Intro.Layers.GroupBy(l => l.Id).Any(g => g.Count() > 1) ||
-                        s.Templates.Any(t => t.Scene == StageScene.Intro && t.Design.Layers.GroupBy(l => l.Id).Any(g => g.Count() > 1));
-                    if (duplicateIntro && File.Exists(backupPath))
-                    {
-                        try { prior = JsonSerializer.Deserialize<Settings>(File.ReadAllText(backupPath)); }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
-                    }
-                    ApplySettings(s, prior);
-                    _keepMigrationBackup = _dirty && File.Exists(backupPath);
-                }
-                else _backup = s;
-                return;
-            }
-            catch (Exception ex)
-            {
-                _preserveOriginal = true;
-                _mediaError = $"Не удалось загрузить оформление. {ex.Message}";
-            }
-        }
-    }
-
-    private void ApplySettings(Settings s, Settings? prior = null)
-    {
-        _designs[StageScene.Draw] = s.Draw.WithUniqueLayerIds(StageScene.Draw);
-        _designs[StageScene.Intro] = s.Intro.WithUniqueLayerIds(StageScene.Intro, prior?.Intro);
-        _dirty |= _designs[StageScene.Draw] != s.Draw || _designs[StageScene.Intro] != s.Intro;
-        _templates.Clear();
-        foreach (var template in s.Templates)
-        {
-            var matches = prior?.Templates?.Where(t => t != null && t.Id == template.Id && t.Scene == template.Scene).Take(2).ToArray();
-            var design = template.Design.WithUniqueLayerIds(template.Scene, matches is { Length: 1 } ? matches[0].Design : null);
-            _dirty |= design != template.Design;
-            _templates.Add(design == template.Design ? template : template with { Design = design });
-        }
-        _step = Math.Clamp(s.NudgeStep, 1, 100);
-    }
-
-    public void RestoreBackup()
-    {
-        if (_backup == null) return;
-        ApplySettings(_backup);
-        _backup = null;
-        _mediaError = null;
-        Frame.Theme = GetStyle(StageScene.Draw).Theme;
-        foreach (var (scene, design) in _designs)
-            if (design.Style is { Background: Backdrop.Video, File: { } path })
-                _ = RestoreVideo(scene, path);
-        ScheduleSave();
-        Flush();
-    }
-
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        _mediaLifetime.Cancel();
         Frame.PropertyChanged -= OnFrameChanged;
-        Flush();
+        foreach (var player in _openingPlayers) player.Close();
         foreach (var player in _players.Values) player.Close();
+        _openingPlayers.Clear();
         _players.Clear();
+        _mediaLifetime.Dispose();
+        Flush();
     }
 }

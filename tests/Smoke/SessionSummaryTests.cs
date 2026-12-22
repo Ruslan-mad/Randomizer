@@ -100,6 +100,8 @@ internal static partial class Program
             Frame.Results.Count == 39 && Frame.Results[0].Label.EndsWith("001") && Frame.SummaryColumns > 0,
             "Итоги показывают обе жеребьёвки имён в порядке тиражей.");
         var preview = (SceneControl)Field<ContentControl>("PreviewHost").Content;
+        var summaryTitle = preview.Controller.Design(StageScene.Summary).Layers.Single(layer => layer.Kind == "Text");
+        Check(summaryTitle.Text == "ИТОГИ СЕССИИ", "Сцена итогов имеет свой заголовок.");
         Save(Render(new SceneControl(preview.Controller), 1920, 1080), "summary-names-39-1080p");
         Click(sameButton);
         Check(!Frame.SessionSummary && Frame.ShowIntro && list.ItemsSource == listBefore && Equals(sameButton.Content, "Показать итоги") &&
@@ -249,8 +251,10 @@ internal static partial class Program
     {
         var short9 = Enumerable.Range(1, 9).Select(i => new SceneItem($"Имя {i}")).ToArray();
         var names39 = Enumerable.Range(1, 39).Select(i => new SceneItem($"Имя {i:00}")).ToArray();
-        var standardNumberLayer = SceneDesign.BuiltIn(StageScene.Draw, SceneTheme.Premium)
+        var standardNumberLayer = SceneDesign.BuiltIn(StageScene.Summary, SceneTheme.Premium)
             .Layers.Single(layer => layer.Kind == "Number");
+        Check(SummaryLayout.DisplayArea(standardNumberLayer) == SummaryLayout.DisplayArea(null),
+            "Стандартная сцена итогов использует общую расчётную область.");
         var onePage102 = SummaryLayout.BalancedPages(102, SummaryLayout.NumberPageCapacity(3, standardNumberLayer));
         var tickets600 = SummaryLayout.Plan(Enumerable.Range(1, 600)
             .Select(_ => new SceneItem("1")).ToArray(), 1830, 681);

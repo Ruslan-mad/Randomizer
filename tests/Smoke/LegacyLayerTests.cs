@@ -40,9 +40,9 @@ internal static partial class Program
                 normalizedSubtitle = fixedScene.Layers[0];
                 Check(Unique(fixedScene) && normalizedSubtitle == (subtitle with { Id = normalizedSubtitle.Id }) &&
                     fixedScene.Layers[1] == edited && fixedScene.Layers[2] == logo, $"{theme}: восстановлен подзаголовок, перемещение и стиль сохранены.");
-                Check(Unique(c.Design(StageScene.Draw)) && c.Templates.All(t => Unique(t.Design)), $"{theme}: исправлены ID розыгрыша и шаблонов.");
-                var normal = c.Templates[0].Design.Layers;
-                var both = c.Templates[1].Design.Layers;
+                Check(Unique(c.Design(StageScene.Draw)) && c.Themes.All(t => Unique(t.Design.Scene(StageScene.Intro))), $"{theme}: исправлены ID розыгрыша и шаблонов.");
+                var normal = c.Themes[0].Design.Intro;
+                var both = c.Themes[1].Design.Intro;
                 Check(normal[0] == (subtitle with { Id = normal[0].Id }) && normal[1] == (original with { Id = normal[1].Id }) &&
                     both[0] == renamed && both[1] == (custom with { Id = both[1].Id }), "Обычная пара и оба пользовательских текста сохранены полностью.");
                 c.SetLayer(StageScene.Intro, edited with { X = 914 });
@@ -68,7 +68,7 @@ internal static partial class Program
             Check(recovery.RecoveryAvailable, "Доступно восстановление старого файла .bak.");
             recovery.RestoreBackup();
             Check(Unique(recovery.Design(StageScene.Intro)) && recovery.GetLayers(StageScene.Intro)[0].Name == "Подзаголовок" &&
-                recovery.GetLayers(StageScene.Intro)[1] == edited && recovery.Templates.All(t => Unique(t.Design)),
+                recovery.GetLayers(StageScene.Intro)[1] == edited && recovery.Themes.All(t => Unique(t.Design.Scene(StageScene.Intro))),
                 "Восстановление из .bak исправляет сцену и шаблоны.");
 
             var priorSubtitle = subtitle with { Id = original.Id, Text = "Гала-концерт", Y = 711, Italic = true };
@@ -82,8 +82,8 @@ internal static partial class Program
             using var fromPrior = new AppearanceController(priorFolder);
             var recovered = fromPrior.GetLayers(StageScene.Intro)[0];
             Check(recovered == (priorSubtitle with { Id = recovered.Id }) &&
-                fromPrior.Templates[2].Design.Layers[0].Text == priorSubtitle.Text &&
-                fromPrior.Templates[0].Design.Layers[0].Text == subtitle.Text &&
+                fromPrior.Themes[2].Design.Intro[0].Text == priorSubtitle.Text &&
+                fromPrior.Themes[0].Design.Intro[0].Text == subtitle.Text &&
                 fromPrior.Flush() && File.ReadAllText(priorPath + ".bak") == priorJson,
                 "Однозначная копия возвращает пользовательский подзаголовок и сохраняется без перезаписи.");
         }

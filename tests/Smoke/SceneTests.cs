@@ -188,11 +188,11 @@ internal static partial class Program
             Check(controller.Undo(StageScene.Intro) && controller.GetLayers(StageScene.Intro).Contains(title),
                 "Отмена возвращает слой.");
             Check(controller.Undo(StageScene.Intro, true), "Повтор правки.");
-            controller.SaveTemplate(StageScene.Intro, "Фестиваль");
+            controller.SaveThemeAs("Фестиваль");
             Check(controller.Flush(), "Оформление сохранено.");
         }
         using var restored = new AppearanceController(data);
-        Check(restored.Templates.Single().Name == "Фестиваль" &&
+        Check(restored.Themes.Single().Name == "Фестиваль" &&
             restored.GetLayers(StageScene.Intro).Any(l => l.Text == "Фестиваль" && l.X == 920) &&
             restored.GetStyle(StageScene.Draw).Theme == SceneTheme.Premium, "Сцены и шаблон восстановлены из Data.");
     }

@@ -28,16 +28,27 @@ public partial class MainWindow : Window
     private bool loading;
     private bool syncingSound;
 
-    public MainWindow() : this(Path.Combine(AppContext.BaseDirectory, "Data"))
+    internal static MainWindow ForProject(EventPackageSession session, string machinePath, string workingPath, bool startup)
     {
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        SourceInitialized += (_, _) => CenterOnPrimary();
-        Loaded += (_, _) => CenterOnPrimary();
-        ContentRendered += (_, _) => CheckAtLaunch();
+        var window = new MainWindow(session.DataPath, session, machinePath);
+        window.projectStartup = startup;
+        window.workingPath = workingPath;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        if (startup)
+        {
+            window.SourceInitialized += (_, _) => window.CenterOnPrimary();
+            window.Loaded += (_, _) => window.CenterOnPrimary();
+            window.ContentRendered += (_, _) => window.CheckAtLaunch();
+        }
+        return window;
     }
 
-    public MainWindow(string dataPath)
+    public MainWindow(string dataPath) : this(dataPath, null, null) { }
+
+    private MainWindow(string dataPath, EventPackageSession? session, string? machinePath)
     {
+        projectSession = session;
+        this.machinePath = machinePath;
         InitializeComponent();
         this.dataPath = Path.GetFullPath(dataPath);
         DataLocation.Text = this.dataPath;
@@ -47,8 +58,16 @@ public partial class MainWindow : Window
         try
         {
             preferences = Preferences.Load(preferencesPath);
+            if (machinePath != null)
+            {
+                try { DisplayPreferences.Read(Path.Combine(machinePath, "display.json")).Apply(preferences); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+                {
+                    Report($"Не удалось прочитать параметры экрана этого компьютера. {ex.Message}");
+                }
+            }
             engine = new DrawEngine(store);
-            appearance = new AppearanceController(this.dataPath);
+            appearance = new AppearanceController(this.dataPath, libraryPath: machinePath == null ? null : Path.Combine(machinePath, "Themes"));
             if (appearance.RecoveryAvailable && Dialog.Show(null, "Восстановление оформления",
                 "Не удалось прочитать оформление. Восстановить резервную копию? Исходный файл будет сохранён.", "Восстановить"))
                 appearance.RestoreBackup();
@@ -56,7 +75,15 @@ public partial class MainWindow : Window
             preview.WinnerRendered += WinnerRendered;
             PreviewHost.Content = preview;
             sound = new SoundController(this.dataPath, Report, message => Dialog.Show(null, "Восстановление звука", message, "Восстановить"));
-            Frame.PropertyChanged += (_, e) => { if (e.PropertyName is nameof(SceneFrame.SessionSummary) or nameof(SceneFrame.Blackout)) RefreshSummaryControls(); };
+            Frame.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName is nameof(SceneFrame.SessionSummary) or nameof(SceneFrame.Blackout))
+                    RefreshSummaryControls();
+                if (e.PropertyName == nameof(SceneFrame.ShowPhotoNames) && ShowingSummary)
+                    RecalculateSummaryLayout(summaryPage);
+                if (e.PropertyName == nameof(SceneFrame.ShowIntro)) RenderIntroButton();
+            };
+            RenderIntroButton();
             InitControls();
             ApplyPreferences();
             ShowPage(DrawTab);
@@ -88,6 +115,7 @@ public partial class MainWindow : Window
                     Dispatcher.BeginInvoke(() => { if (!closing && DrawPage.IsVisible) Shell.Focus(); });
             }
             Closing += Shutdown;
+            if (session != null) InitProject();
         }
         catch
         {
@@ -109,10 +137,12 @@ public partial class MainWindow : Window
             LoadSavedPhotoEntries();
             _ = PreloadPhotoEntriesAsync();
         }
-        if (preferences.AutoOpen && SelectedScreen is { } display && display.Handle != ConsoleMonitor &&
+        if ((projectSession == null || projectStartup) && preferences.AutoOpen &&
+            SelectedScreen is { } display && display.Handle != ConsoleMonitor &&
             (preferences.Screen == null || display.Id == preferences.Screen))
             OpenScreen(display);
         SavePreferences();
+        projectTracking = projectSession != null;
     }
 
     private void ResizeLayout()
@@ -168,6 +198,7 @@ public partial class MainWindow : Window
         SyncSound();
         appearance.Changed += (_, _) =>
         {
+            if (ShowingSummary) RecalculateSummaryLayout(summaryPage);
             if (appearance.Error is { } error) Report(error);
         };
         pulse.Tick += (_, _) => Tick();
@@ -275,6 +306,11 @@ public partial class MainWindow : Window
     private void Shutdown(object? sender, CancelEventArgs e)
     {
         if (installing && !restartApproved) { e.Cancel = true; return; }
+        if (DeferProjectClose())
+        {
+            e.Cancel = true;
+            return;
+        }
         if (state == Live.SaveFailed && !Dialog.Show(this, "Запись не завершена",
             "Если закрыть программу, несохранённый результат может быть потерян. Закрыть пульт?", "Закрыть"))
         {
@@ -293,7 +329,7 @@ public partial class MainWindow : Window
         screenDelay.Stop();
         CloseScreen();
         sound.Dispose();
-        if (saveDelay.IsEnabled && !SavePreferences())
+        if (projectSession == null && saveDelay.IsEnabled && !SavePreferences())
             Dialog.Show(this, "Настройки не сохранены", "Проверьте доступ к папке Data и свободное место.");
         if (engine.Snapshot.Phase == DrawPhase.Running)
         {

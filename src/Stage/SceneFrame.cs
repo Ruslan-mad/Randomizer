@@ -6,7 +6,7 @@ namespace Randomizer.Stage;
 
 public enum ScenePhase { Ready, Countdown, Running, Winner, Intro, Black }
 public enum SceneTheme { Minimal, Premium, Neon, Party }
-public enum StageScene { Draw, Intro }
+public enum StageScene { Draw, Intro, Summary }
 
 /// <summary>Единый кадр сцены, который обновляет приложение и читают Preview/TV.</summary>
 public sealed class SceneFrame : INotifyPropertyChanged

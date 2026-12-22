@@ -44,9 +44,17 @@ public sealed partial class SoundController : IDisposable
     private CancellationTokenSource? sequencePreview;
     private bool spinning;
     private bool allowSave = true;
+    private bool unsaved;
     private bool disposed;
 
     public event Action? Changed;
+    public event Action? Persisted;
+
+    public IReadOnlyList<string> ReferencedFiles() => settings.Events.Values.Select(item => item.File)
+        .Where(path => !Cues.Any(cue => StringComparer.OrdinalIgnoreCase.Equals(cue.Path, path)))
+        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    public bool Flush() => !unsaved || Save();
 
     public SoundController(string dataDirectory, Action<string> report, Func<string, bool>? confirmRecovery = null)
     {
@@ -297,9 +305,13 @@ public sealed partial class SoundController : IDisposable
         }
     }
 
-    private void Save()
+    private bool Save()
     {
-        if (!allowSave) return;
+        if (!allowSave)
+        {
+            unsaved = true;
+            return false;
+        }
         try
         {
             Directory.CreateDirectory(dataDirectory);
@@ -317,8 +329,13 @@ public sealed partial class SoundController : IDisposable
         }
         catch (Exception ex) when (IsFileError(ex))
         {
+            unsaved = true;
             report($"Не удалось сохранить настройки звука или их копию. {ex.Message}");
+            return false;
         }
+        unsaved = false;
+        Persisted?.Invoke();
+        return true;
     }
 
     public void Dispose()

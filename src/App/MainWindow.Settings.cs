@@ -89,6 +89,7 @@ public partial class MainWindow
 
     private void ScheduleSave()
     {
+        NoteProjectOptionsPending();
         saveDelay.Stop();
         saveDelay.Start();
         SavedLabel.Text = "Сохранение…";
@@ -188,7 +189,16 @@ public partial class MainWindow
     {
         try
         {
-            p.Save(preferencesPath);
+            if (p.Save(preferencesPath, includeDisplay: projectSession == null)) NoteProjectChanged();
+            CompleteProjectOptions();
+            if (machinePath != null)
+            {
+                try { DisplayPreferences.From(p).Save(Path.Combine(machinePath, "display.json")); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Report($"Параметры экрана этого компьютера не сохранены. {ex.Message}");
+                }
+            }
             SavedLabel.Foreground = ColorOf(valid ? "AccentBrush" : "AmberBrush");
             SavedLabel.Text = valid ? "✓   Настройки сохранены" : "Проверьте значения. Сохранены только допустимые настройки.";
             return true;
@@ -215,7 +225,8 @@ public partial class MainWindow
         try
         {
             var next = Preferences.Read(preferencesPath + ".bak");
-            next.Save(preferencesPath);
+            if (projectSession != null) DisplayPreferences.From(preferences).Apply(next);
+            if (next.Save(preferencesPath, includeDisplay: projectSession == null)) NoteProjectChanged();
             preferences = next;
             CloseScreen();
             ApplyPreferences();

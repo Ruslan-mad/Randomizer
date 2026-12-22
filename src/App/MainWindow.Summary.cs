@@ -11,6 +11,8 @@ public partial class MainWindow
     private SceneItem[] summaryItems = [];
     private SummaryPageSlice[] summaryNumberPages = [];
     private SummaryPlan summaryPlan = new(1, []);
+    private StageLayer? summaryNumberLayout;
+    private bool summaryShowPhotoNames;
     private DrawKind? summaryKind;
     private int summaryPage;
     private bool ShowingSummary => state == Live.Replay && Frame.SessionSummary;
@@ -25,8 +27,8 @@ public partial class MainWindow
 
     private void LoadSummary(HistoryGroup group)
     {
+        int preferredPage = ShowingSummary ? summaryPage : 0;
         summaryKind = group.Kind;
-        summaryPage = 0;
         summaryDraws = group.Draws;
         summaryNumbers = summaryKind == DrawKind.Numbers
             ? summaryDraws.SelectMany(d => d.Numbers).ToArray()
@@ -35,19 +37,39 @@ public partial class MainWindow
             ? summaryDraws.SelectMany(d => d.Items ?? Array.Empty<DrawItem>())
                 .Select(i => new SceneItem(i.Label, ResolvePhoto(i.ImagePath), i.Group)).ToArray()
             : [];
-        var textLayer = appearance.Design(StageScene.Draw).Layers
+        RecalculateSummaryLayout(preferredPage, force: true);
+    }
+
+    private void RecalculateSummaryLayout(int preferredPage, bool force = false)
+    {
+        var numberLayer = appearance.Design(StageScene.Summary).Layers
             .FirstOrDefault(layer => layer.Kind == "Number" && layer.Visible);
-        var summaryArea = SummaryLayout.DisplayArea(textLayer);
+        if (!force && numberLayer == summaryNumberLayout && Frame.ShowPhotoNames == summaryShowPhotoNames) return;
+        summaryNumberLayout = numberLayer;
+        summaryShowPhotoNames = Frame.ShowPhotoNames;
+        var summaryArea = SummaryLayout.DisplayArea(numberLayer);
         int digits = Math.Max(1, summaryNumbers.Select(number => number.ToString().Length).DefaultIfEmpty(1).Max());
         summaryNumberPages = summaryKind == DrawKind.Numbers
-            ? SummaryLayout.BalancedPages(summaryNumbers.Length, SummaryLayout.NumberPageCapacity(digits, textLayer))
+            ? SummaryLayout.BalancedPages(summaryNumbers.Length, SummaryLayout.NumberPageCapacity(digits, numberLayer))
             : [];
         summaryPlan = summaryKind is { } layoutKind and not DrawKind.Numbers and not DrawKind.Teams
             ? SummaryLayout.Plan(summaryItems, summaryArea.Width, summaryArea.Height,
                 layoutKind == DrawKind.Photos, Frame.ShowPhotoNames)
             : new(1, []);
-        summaryPage = Math.Clamp(summaryPage, 0, Math.Max(0, SummaryPageCount - 1));
+        summaryPage = Math.Clamp(preferredPage, 0, Math.Max(0, SummaryPageCount - 1));
         RefreshSummaryControls();
+        if (ShowingSummary && !SummaryPageMatchesFrame()) SetSummaryPage();
+    }
+
+    private bool SummaryPageMatchesFrame()
+    {
+        if (summaryKind == DrawKind.Numbers)
+            return Frame.Kind == summaryKind.Value.ToString() && Frame.Numbers.SequenceEqual(SummaryNumberSlice()) && Frame.Results.Count == 0;
+        IReadOnlyList<SceneItem> expected = summaryKind == DrawKind.Teams
+            ? summaryDraws.ElementAtOrDefault(summaryPage)?.Items?.Select(i => new SceneItem(i.Label, i.ImagePath, i.Group)).ToArray() ?? []
+            : SummaryItemSlice().ToArray();
+        return Frame.Kind == summaryKind?.ToString() && Frame.Results.SequenceEqual(expected) &&
+            (summaryKind == DrawKind.Teams || Frame.SummaryColumns == summaryPlan.Columns);
     }
 
     private static string SummaryLabel(DrawKind kind) => kind switch
@@ -100,27 +122,34 @@ public partial class MainWindow
         if (summaryKind == DrawKind.Numbers)
         {
             Frame.SummaryColumns = 0;
-            Frame.Numbers.Clear();
-            foreach (var number in SummaryNumberSlice()) Frame.Numbers.Add(number);
-            Frame.Results = [];
-            Frame.Count = Frame.Numbers.Count;
+            var numbers = SummaryNumberSlice().ToArray();
+            if (!Frame.Numbers.SequenceEqual(numbers))
+            {
+                Frame.Numbers.Clear();
+                foreach (var number in numbers) Frame.Numbers.Add(number);
+            }
+            if (Frame.Results.Count != 0) Frame.Results = [];
+            if (Frame.Count != numbers.Length) Frame.Count = numbers.Length;
         }
         else if (summaryKind == DrawKind.Teams)
         {
             Frame.SummaryColumns = 0;
-            Frame.Numbers.Clear();
+            if (Frame.Numbers.Count != 0) Frame.Numbers.Clear();
             var draw = summaryDraws.ElementAtOrDefault(summaryPage);
-            Frame.Results = draw?.Items?.Select(i => new SceneItem(i.Label, i.ImagePath, i.Group)).ToArray() ?? [];
-            Frame.Count = Frame.Results.Count;
+            var results = draw?.Items?.Select(i => new SceneItem(i.Label, i.ImagePath, i.Group)).ToArray() ?? [];
+            if (!Frame.Results.SequenceEqual(results)) Frame.Results = results;
+            if (Frame.Count != results.Length) Frame.Count = results.Length;
         }
         else
         {
-            Frame.Numbers.Clear();
-            Frame.Results = SummaryItemSlice().ToArray();
-            Frame.Count = Frame.Results.Count;
-            Frame.SummaryColumns = summaryPlan.Columns;
+            if (Frame.Numbers.Count != 0) Frame.Numbers.Clear();
+            var results = SummaryItemSlice().ToArray();
+            if (!Frame.Results.SequenceEqual(results)) Frame.Results = results;
+            if (Frame.Count != results.Length) Frame.Count = results.Length;
+            if (Frame.SummaryColumns != summaryPlan.Columns) Frame.SummaryColumns = summaryPlan.Columns;
         }
-        Frame.Kind = summaryKind?.ToString() ?? DrawKind.Numbers.ToString();
+        var kind = summaryKind?.ToString() ?? DrawKind.Numbers.ToString();
+        if (Frame.Kind != kind) Frame.Kind = kind;
     }
 
     private void StartSummary(object sender, RoutedEventArgs e)

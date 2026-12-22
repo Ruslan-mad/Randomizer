@@ -8,6 +8,46 @@ public sealed partial class SqliteResultStore
 
     public string? BackupWarning { get; private set; }
 
+    public static void CreateSnapshot(string sourceDatabasePath, string destinationPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourceDatabasePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
+        string source = Path.GetFullPath(sourceDatabasePath);
+        string destination = Path.GetFullPath(destinationPath);
+        if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Снимок не может перезаписать исходную базу.", nameof(destinationPath));
+        using var original = Open(source, SqliteOpenMode.ReadOnly);
+        using (var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+        using (var snapshot = Open(destination, SqliteOpenMode.ReadWriteCreate))
+        {
+            using var setup = snapshot.CreateCommand();
+            setup.CommandText = "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;";
+            setup.ExecuteNonQuery();
+            original.BackupDatabase(snapshot);
+            CheckDatabase(snapshot, checkRows: true);
+        }
+        using var completed = new FileStream(destination, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        completed.Flush(flushToDisk: true);
+    }
+
+    internal static bool ValidateSnapshot(string databasePath)
+    {
+        try
+        {
+            using var db = Open(Path.GetFullPath(databasePath), SqliteOpenMode.ReadOnly);
+            CheckDatabase(db, checkRows: true);
+            using var command = db.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'";
+            if ((long)command.ExecuteScalar()! != 3) return false;
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('trigger','view') AND name NOT LIKE 'sqlite_%'";
+            return (long)command.ExecuteScalar()! == 0;
+        }
+        catch (Exception ex) when (IsDamaged(ex) || ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     private static void CheckDatabase(SqliteConnection db, bool checkRows = false)
     {
         using var check = db.CreateCommand();

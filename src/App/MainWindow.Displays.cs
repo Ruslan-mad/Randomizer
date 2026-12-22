@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -144,10 +145,13 @@ public partial class MainWindow
         var open = stageWindow != null;
         DisplayName.Text = chosen == null ? "Нет дисплея" : chosen + (open ? "" : " · превью");
         Connected.Fill = open ? ColorOf("AccentBrush") : ColorOf("MutedBrush");
-        TVButton.Foreground = open ? ColorOf("AccentBrush") : ColorOf("Ink");
         ScreenButton.Content = open ? "Закрыть экран" : "Открыть экран";
         ScreenButton.IsEnabled = chosen != null && chosen.Handle != ConsoleMonitor;
-        TVButton.ToolTip = open ? "Закрыть экран зрителей" : ScreenButton.IsEnabled ? "Вывести сцену на экран" : "Выбрать экран зрителей";
+        ScreenButton.Background = open ? ColorOf("AccentBrush") : Brushes.Transparent;
+        ScreenButton.Foreground = ColorOf(open ? "BgBrush" : "Ink");
+        ScreenButton.BorderBrush = ColorOf(open ? "AccentBrush" : "Stroke");
+        RenderOutputButton(TVButton, TVPill, TVState, open, "Экран зрителей",
+            open ? "Закрыть экран зрителей" : ScreenButton.IsEnabled ? "Вывести сцену на экран" : "Выбрать экран зрителей");
         ScreenStatus.Text = open ? "Сцена открыта на выбранном экране." :
             ScreenButton.IsEnabled ? "Дисплей подключён. Доступен вывод сцены." :
             "На дисплее пульта доступен предпросмотр. Для показа подключите второй экран в режиме расширения.";
@@ -170,6 +174,19 @@ public partial class MainWindow
             monitor.Children.Add(new Border { Background = color, Width = 41, Height = 4 });
             Displays.Children.Add(monitor);
         }
+    }
+
+    private void RenderOutputButton(Button button, Border pill, TextBlock label, bool active, string name, string action)
+    {
+        button.Background = ColorOf(active ? "AccentBrush" : "Panel2Brush");
+        button.Foreground = ColorOf(active ? "BgBrush" : "Ink");
+        button.BorderBrush = ColorOf(active ? "AccentBrush" : "Stroke");
+        pill.Background = ColorOf(active ? "OutputActivePill" : "Ink");
+        label.Foreground = ColorOf(active ? "Ink" : "BgBrush");
+        label.Text = active ? "ВКЛ" : "ВЫКЛ";
+        button.ToolTip = action;
+        AutomationProperties.SetName(button, $"{name} · {label.Text}");
+        AutomationProperties.SetHelpText(button, action);
     }
 
     private void ToggleScreen(object sender, RoutedEventArgs e)

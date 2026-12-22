@@ -34,7 +34,7 @@ public sealed partial class SceneControl
         }
         if (!running && f.Kind == "Teams")
         {
-            DrawTeams(dc, layer, items, ink);
+            DrawTeams(dc, layer, items, ink, area);
             if (settle) dc.Pop();
             return true;
         }
@@ -89,12 +89,11 @@ public sealed partial class SceneControl
         return !running && ready;
     }
 
-    private static void DrawTeams(DrawingContext dc, StageLayer layer, IReadOnlyList<SceneItem> items, Brush ink)
+    private static void DrawTeams(DrawingContext dc, StageLayer layer, IReadOnlyList<SceneItem> items, Brush ink, Rect area)
     {
         var groups = items.GroupBy(x => x.Group ?? "Команда").Take(10).ToArray();
         int cols = groups.Length <= 4 ? groups.Length : (groups.Length + 1) / 2;
         int rows = (groups.Length + cols - 1) / cols;
-        var area = layer.Bounds;
         double w = area.Width / cols, h = area.Height / rows;
         for (int i = 0; i < groups.Length; i++)
         {

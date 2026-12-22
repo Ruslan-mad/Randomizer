@@ -10,6 +10,8 @@ public sealed partial class SqliteResultStore : IResultStore, IDisposable
     private readonly SqliteConnection _db;
     private readonly string _path;
 
+    public event Action? Persisted;
+
     public SqliteResultStore(string dataDirectory, Func<string, bool>? confirmRecovery = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
@@ -154,6 +156,7 @@ public sealed partial class SqliteResultStore : IResultStore, IDisposable
         command.ExecuteNonQuery();
         transaction.Commit();
         Backup();
+        NotifyPersisted();
     }
 
     public void BeginSession(Guid sessionId) => Write("""
@@ -214,6 +217,7 @@ public sealed partial class SqliteResultStore : IResultStore, IDisposable
 
         transaction.Commit();
         Backup();
+        NotifyPersisted();
     }
 
     public void Save(DrawResult result)
@@ -255,6 +259,13 @@ public sealed partial class SqliteResultStore : IResultStore, IDisposable
         command.ExecuteNonQuery();
         transaction.Commit();
         Backup();
+        NotifyPersisted();
+    }
+
+    private void NotifyPersisted()
+    {
+        foreach (Action handler in Persisted?.GetInvocationList().Cast<Action>() ?? [])
+            try { handler(); } catch { }
     }
 
     public IReadOnlyList<DrawResult> History(Guid sessionId) => Read(_db, sessionId);

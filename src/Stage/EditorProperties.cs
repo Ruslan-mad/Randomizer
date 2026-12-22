@@ -46,9 +46,11 @@ public sealed partial class AppearanceEditorControl
         var layer = Selected;
         if (layer == null)
         {
-            _props.Children.Add(Label("Фон", 21));
+            _props.Children.Add(Label("Общий фон", 21));
+            _props.Children.Add(new TextBlock { Text = "Для заставки, розыгрыша и итогов", FontSize = 14,
+                Foreground = Ink("#ACB1B6"), Margin = new(0, 3, 0, 8), TextWrapping = TextWrapping.Wrap });
             if (!Design.Style.Locked) BackgroundOptions();
-            else _props.Children.Add(Label("Фон заблокирован"));
+            else _props.Children.Add(Label("Общий фон заблокирован"));
             return;
         }
         var heading = new DockPanel { Margin = new(0, 0, 0, 8) };
@@ -263,7 +265,7 @@ public sealed partial class AppearanceEditorControl
             var b = Button(new[] { "", "Цвет", "Градиент", "Фото", "Видео" }[(int)kind], () =>
             {
                 if (kind is Backdrop.Image or Backdrop.Video) PickMedia(kind.ToString());
-                else { SetStyle(Design.Style with { Background = kind, File = null }); Properties(); }
+                else { SetStyle(Design.Style with { Background = kind, File = null, OffsetX = 0, OffsetY = 0 }); Properties(); }
             }, kind == s.Background);
             b.FontSize = 15;
             b.Padding = new(1, 7, 1, 7);
@@ -281,6 +283,15 @@ public sealed partial class AppearanceEditorControl
             b.Margin = new(0, 5, 0, 8);
             _props.Children.Add(b);
             Add("Масштаб", Combo(["Заполнить", "Вписать"], s.Cover ? 0 : 1, i => SetStyle(Design.Style with { Cover = i == 0 })));
+            if (s.CanMoveBackdrop)
+            {
+                _props.Children.Add(new TextBlock
+                {
+                    Text = "Перетащите фон на свободном участке холста или используйте стрелки.",
+                    FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 4)
+                });
+                _props.Children.Add(Button("По центру", () => SetStyle(Design.Style.WithBackdropOffset(0, 0))));
+            }
         }
         Range("Затемнение", s.Dim * 100, 0, 100, (v, key) => SetStyle(Design.Style with { Dim = v / 100 }, key), "%");
         if (s.Background == Backdrop.Video)
@@ -347,8 +358,11 @@ public sealed partial class AppearanceEditorControl
         UpdateVideoTimer();
     }
 
+    public bool ImportingMedia { get; private set; }
+
     private async void PickMedia(string kind)
     {
+        if (ImportingMedia) return;
         bool video = kind == "Video";
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
@@ -359,18 +373,17 @@ public sealed partial class AppearanceEditorControl
         var scene = _scene;
         var before = Design;
         var id = _selected;
+        ImportingMedia = true;
         try
         {
             _controller.Report(null);
             var file = await _controller.ImportAsync(dialog.FileName);
-            if (_scene != scene || before != Design) { _controller.Report("Оформление изменилось. Выберите файл ещё раз."); return; }
+            if (!CanApply()) return;
             if (video)
             {
                 if (!await _controller.PrepareVideo(scene, file)) return;
-                _controller.Apply(scene, _controller.Design(scene) with
-                {
-                    Style = _controller.GetStyle(scene) with { Background = Backdrop.Video, File = file, Volume = 0 }
-                });
+                if (!CanApply()) return;
+                SetStyle(_controller.SharedStyle with { Background = Backdrop.Video, File = file, Volume = 0, OffsetX = 0, OffsetY = 0 });
             }
             else
             {
@@ -383,10 +396,19 @@ public sealed partial class AppearanceEditorControl
                     _selected = logo.Id;
                 }
                 else if (kind == "Replace") Update(l => l with { Text = file }, id);
-                else SetStyle(Design.Style with { Background = Backdrop.Image, File = file });
+                else SetStyle(Design.Style with { Background = Backdrop.Image, File = file, OffsetX = 0, OffsetY = 0 });
             }
             ShowLayers();
         }
         catch (Exception ex) { _controller.Report($"Не удалось добавить файл. {ex.Message}"); }
+        finally { ImportingMedia = false; }
+
+        bool CanApply()
+        {
+            if (!_main.IsVisible) return false;
+            if (_scene == scene && before == Design) return true;
+            _controller.Report("Оформление изменилось. Выберите файл ещё раз.");
+            return false;
+        }
     }
 }

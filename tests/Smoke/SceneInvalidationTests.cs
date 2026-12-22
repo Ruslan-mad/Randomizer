@@ -17,12 +17,19 @@ internal static partial class Program
         {
             Pump(75);
             Check(live.IsArrangeValid && sample.IsArrangeValid, "Эфир и редактор отрисовали начальные кадры.");
-            void Edit(StageScene scene, SceneTheme theme) => controller.Apply(scene, SceneDesign.BuiltIn(scene, theme));
+            void Edit(StageScene scene, SceneTheme theme)
+            {
+                var layout = SceneDesign.BuiltIn(scene, theme);
+                controller.Apply(scene, layout with { Style = controller.SharedStyle });
+            }
             Edit(StageScene.Draw, SceneTheme.Minimal);
-            Check(!live.IsArrangeValid && sample.IsArrangeValid, "Смена темы розыгрыша обновляет эфир без обновления редактора заставки.");
+            Check(!live.IsArrangeValid && sample.IsArrangeValid, "Смена слоёв розыгрыша обновляет эфир без обновления редактора заставки.");
             Pump(60);
             Edit(StageScene.Intro, SceneTheme.Party);
-            Check(live.IsArrangeValid && !sample.IsArrangeValid, "Смена темы заставки обновляет редактор без обновления эфира розыгрыша.");
+            Check(live.IsArrangeValid && !sample.IsArrangeValid, "Смена слоёв заставки обновляет редактор без обновления эфира розыгрыша.");
+            Pump(60);
+            controller.SetStyle(StageScene.Intro, controller.SharedStyle with { Dim = .2 });
+            Check(!live.IsArrangeValid && !sample.IsArrangeValid, "Общий фон обновляет эфир и редактор.");
             Pump(60);
             controller.Frame.Count = 5;
             Check(!live.IsArrangeValid && sample.IsArrangeValid, "Число победителей обновляет эфир. В редакторе фиксированный пример.");

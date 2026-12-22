@@ -1,11 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-using System.IO;
-using System.Globalization;
 using static Randomizer.Stage.StageArt;
 
 namespace Randomizer.Stage;
@@ -21,16 +18,18 @@ public sealed partial class AppearanceEditorControl : UserControl
     private static readonly Brush Accent = Ink("#38F3B1"), Line = Ink("#464D50"), Paper = Ink("#1A1D20");
     private readonly TextBlock _error = new() { Foreground = Ink("#FFB814"), TextWrapping = TextWrapping.Wrap, FontSize = 15 };
     private readonly Grid _main = new();
+    private readonly ContentControl _body = new(), _prompt = new();
     private readonly StackPanel _layers = new(), _props = new(), _bar = new(), _cards = new();
     private readonly ScrollViewer _scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly Grid _stage = new() { Width = 1920, Height = 1080, Background = Brushes.Black };
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private Window? _window;
-    private (StageScene Scene, SceneTheme Theme)? _cardSelection;
+    private StageScene? _thumbnailScene;
 
     public AppearanceEditorControl(AppearanceController controller)
     {
         _controller = controller;
+        _saveTheme = Button("Сохранить", () => SaveCurrentTheme(_body.Content == _main ? null : ShowMyThemes), true);
         _preview = new SceneControl(controller) { Editing = _scene };
         _stage.Children.Add(_preview);
         _selected = Design.Layers.LastOrDefault()?.Id;
@@ -38,13 +37,22 @@ public sealed partial class AppearanceEditorControl : UserControl
         Background = Paper;
         Foreground = Ink("#F1F2F4");
         Focusable = true;
-        Content = _main;
+        var layout = new DockPanel();
+        Content = layout;
+        Place(layout, ThemeHeader(), Dock.Top);
+        _error.Margin = new(18, 5, 18, 4);
+        Place(layout, _error, Dock.Top);
+        _prompt.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        Place(layout, _prompt, Dock.Top);
+        _body.Content = _main;
+        _body.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        _body.VerticalContentAlignment = VerticalAlignment.Stretch;
+        layout.Children.Add(_body);
         _main.ColumnDefinitions.Add(new());
         _main.ColumnDefinitions.Add(new() { Width = new GridLength(370) });
         var left = new DockPanel { Margin = new(18, 12, 16, 13) };
         _main.Children.Add(left);
         Place(left, _bar, Dock.Top);
-        Place(left, _error, Dock.Top);
         Place(left, _cards, Dock.Bottom);
         var pattern = new DrawingGroup();
         using (var ctx = pattern.Open())
@@ -64,7 +72,7 @@ public sealed partial class AppearanceEditorControl : UserControl
         Place(side, new ScrollViewer { Content = _layers, MaxHeight = 178, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Margin = new(0, 10, 0, 0) }, Dock.Top);
         Place(side, Rule(), Dock.Top);
-        _replaceBackground = Button("▧    Заменить фон", () => Select(null));
+        _replaceBackground = Button("Настроить общий фон", () => Select(null));
         _replaceBackground.Margin = new(0, 10, 0, 0);
         _replaceBackground.Height = 44;
         Place(side, _replaceBackground, Dock.Bottom);
@@ -87,11 +95,17 @@ public sealed partial class AppearanceEditorControl : UserControl
         };
         _props.IsVisibleChanged += (_, _) => UpdateVideoTimer();
         InitializeEditor();
+        _cards.Children.Add(Rule());
+        var caption = Label("Встроенные темы", 16);
+        caption.Margin = new(0, 0, 0, 6);
+        _cards.Children.Add(caption);
         ShowDesign();
+        UpdateThemeHeader();
     }
 
     private void Changed(object? sender, EventArgs e)
     {
+        UpdateThemeHeader();
         var error = _controller.Error;
         if (_error.Text != (error ?? "")) _error.Text = error ?? "";
         var visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
@@ -128,34 +142,32 @@ public sealed partial class AppearanceEditorControl : UserControl
     private void ShowDesign()
     {
         _bar.Children.Clear();
-        var top = new DockPanel { Margin = new(0, 0, 0, 12), Height = 41 };
+        var top = new DockPanel { Margin = new(0, 0, 0, 10), Height = 40 };
         _bar.Children.Add(top);
-        foreach (var scene in Enum.GetValues<StageScene>())
+        foreach (var (scene, title) in new[]
         {
-            var b = Button(scene == StageScene.Draw ? "Розыгрыш" : "Заставка", () =>
+            (StageScene.Intro, "Заставка"), (StageScene.Draw, "Розыгрыш"), (StageScene.Summary, "Итоги")
+        })
+        {
+            var b = Button(title, () =>
             {
-                var previous = _scene;
+                if (_scene == scene) return;
                 _scene = scene;
                 _preview.Editing = scene;
                 _selected = Design.Layers.LastOrDefault()?.Id;
-                if (previous != scene) ShowDesign();
-                else ShowLayers();
+                ShowDesign();
             }, scene == _scene);
-            b.Width = 136;
+            b.Width = 105;
             Place(top, b, Dock.Left);
         }
         AddCommands(top);
-        var cardSelection = (_scene, Design.Style.Theme);
-        if (_cardSelection != cardSelection)
+        if (_thumbnailScene != _scene)
         {
-            _cardSelection = cardSelection;
-            _cards.Children.Clear();
-            _cards.Children.Add(Rule());
-            var bottom = new DockPanel { Margin = new(0, 0, 0, 10) };
-            Place(bottom, Label("Темы", 22), Dock.Left);
-            AddTemplateCommands(bottom);
-            _cards.Children.Add(bottom);
+            if (_thumbnailScene != null) _cards.Children.RemoveAt(_cards.Children.Count - 1);
+            _thumbnailScene = _scene;
+            _themeCards.Clear();
             _cards.Children.Add(ThemeCards());
+            UpdateThemeHeader();
         }
         ShowLayers();
     }
@@ -165,43 +177,31 @@ public sealed partial class AppearanceEditorControl : UserControl
         var cards = new UniformGrid { Rows = 1, Columns = 4 };
         foreach (var theme in Enum.GetValues<SceneTheme>())
         {
-            var d = SceneDesign.BuiltIn(_scene, theme);
-            cards.Children.Add(Card(d, SceneDesign.Names[(int)theme], () =>
+            var title = SceneDesign.Names[(int)theme];
+            var thumbnail = new Viewbox { Height = 74, Child = new SceneControl(_controller,
+                SceneDesign.BuiltIn(_scene, theme), _scene) { Width = 1920, Height = 1080 } };
+            var panel = new StackPanel();
+            panel.Children.Add(thumbnail);
+            var label = Label(title, 15);
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            label.Margin = new(0, 3, 0, 0);
+            panel.Children.Add(label);
+            var button = Button(panel, () =>
             {
-                _controller.Apply(_scene, d);
-                _selected = d.Layers.LastOrDefault()?.Id;
-                Content = _main;
-                ShowDesign();
-            }, theme == Design.Style.Theme));
+                if (_controller.CurrentBuiltIn == theme && !_controller.ThemeEdited) return;
+                SwitchTheme(() => _controller.OpenBuiltIn(theme));
+            }, tip: $"Применить тему «{title}» ко всем экранам");
+            System.Windows.Automation.AutomationProperties.SetName(button, title);
+            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.Margin = new(0, 0, 6, 0);
+            button.Padding = new(4);
+            _themeCards.Add(theme, button);
+            cards.Children.Add(button);
         }
         return cards;
     }
 
-    private FrameworkElement Card(SceneDesign design, string title, Action action, bool selected = false)
-    {
-        var panel = new StackPanel { Margin = new(4, 0, 5, 0) };
-        var frame = new Grid();
-        frame.Children.Add(new Viewbox { Child = new SceneControl(_controller, design) { Width = 1920, Height = 1080 } });
-        if (selected) frame.Children.Add(new Border { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-            Width = 24, Height = 24, CornerRadius = new(12), Background = Accent, Margin = new(7),
-            Child = new TextBlock { Text = "✓", Foreground = Paper, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center } });
-        var b = Button(frame, action);
-        b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        b.VerticalContentAlignment = VerticalAlignment.Stretch;
-        b.Margin = new(0);
-        b.Padding = new(2);
-        b.BorderBrush = selected ? Accent : Line;
-        b.BorderThickness = new(selected ? 2 : 1);
-        panel.Children.Add(b);
-        var label = Label(title);
-        label.HorizontalAlignment = HorizontalAlignment.Center;
-        label.Margin = new(0, 4, 0, 0);
-        panel.Children.Add(label);
-        return panel;
-    }
-
     partial void InitializeEditor();
     partial void AddCommands(DockPanel panel);
-    partial void AddTemplateCommands(DockPanel panel);
     partial void ShowLayers();
 }

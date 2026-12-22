@@ -35,6 +35,15 @@
       <TextBlock Text="Рандомайзер" FontSize="23" FontWeight="SemiBold"/>
       <Border Width="1" Height="25" Background="{StaticResource Stroke}" Margin="25,0,0,0"/>
      </StackPanel>
+     <Button x:Name="ProjectButton" Click="OpenProjectMenu" Visibility="Collapsed" Style="{StaticResource Bare}" Width="172">
+      <StackPanel MaxWidth="158">
+       <TextBlock Text="Проект ▾" FontSize="17" FontWeight="SemiBold"/>
+       <DockPanel>
+        <TextBlock x:Name="ProjectStatus" DockPanel.Dock="Right" FontSize="13" Margin="4,0,0,0"/>
+        <TextBlock x:Name="ProjectName" FontSize="13" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
+       </DockPanel>
+      </StackPanel>
+     </Button>
      <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
       <Button x:Name="DisplayButton" Click="DisplaySettings" Style="{StaticResource Bare}" ToolTip="Настройки экрана">
        <StackPanel Orientation="Horizontal">
@@ -188,10 +197,14 @@
       <TextBlock x:Name="Problem" Margin="0,8,0,0" FontSize="16" Foreground="#FFBF77" TextWrapping="Wrap"/>
      </ScrollViewer>
      </StackPanel>
-     <Grid Grid.Row="4" Margin="0,18,0,18" Height="60">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="233"/><ColumnDefinition Width="18"/><ColumnDefinition/><ColumnDefinition Width="18"/><ColumnDefinition Width="88"/></Grid.ColumnDefinitions>
-      <Button x:Name="IntroButton" Click="Intro" Padding="6,0">
-       <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xEB9F;" Margin="0,0,12,0" FontSize="25"/><TextBlock x:Name="IntroLabel" Text="Заставка"/></StackPanel>
+     <Grid x:Name="TransportRow" Grid.Row="4" Margin="0,18,0,18" Height="60">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="184"/><ColumnDefinition Width="18"/><ColumnDefinition/><ColumnDefinition Width="18"/><ColumnDefinition Width="184"/></Grid.ColumnDefinitions>
+      <Button x:Name="IntroButton" Click="Intro" Style="{StaticResource OutputButton}">
+       <DockPanel>
+        <Border x:Name="IntroPill" DockPanel.Dock="Right" Style="{StaticResource OutputPill}"><TextBlock x:Name="IntroState" Text="ВЫКЛ" HorizontalAlignment="Center"/></Border>
+        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="&#xEB9F;" Margin="0,0,7,0"/>
+        <TextBlock Text="Заставка" FontSize="16" FontWeight="SemiBold"/>
+       </DockPanel>
       </Button>
       <Button AutomationProperties.Name="{Binding Text,ElementName=ActionLabel}" x:Name="StartButton" Grid.Column="2" Style="{StaticResource Action}" Click="RunCommand" Focusable="False" Padding="6,0">
        <Viewbox StretchDirection="DownOnly">
@@ -204,7 +217,13 @@
         </StackPanel>
        </Viewbox>
       </Button>
-      <Button Grid.Column="4" x:Name="TVButton" FontFamily="Segoe MDL2 Assets" FontSize="27" Content="&#xE7F4;" Click="ToggleScreen"/>
+      <Button Grid.Column="4" x:Name="TVButton" Click="ToggleScreen" Style="{StaticResource OutputButton}">
+       <DockPanel>
+        <Border x:Name="TVPill" DockPanel.Dock="Right" Style="{StaticResource OutputPill}"><TextBlock x:Name="TVState" Text="ВЫКЛ" HorizontalAlignment="Center"/></Border>
+        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="&#xE7F4;" Margin="0,0,7,0"/>
+        <TextBlock Text="Экран" FontSize="16" FontWeight="SemiBold"/>
+       </DockPanel>
+      </Button>
      </Grid>
      <Border Grid.Row="5" BorderThickness="0,1,0,0" BorderBrush="{StaticResource LineBrush}">
       <Grid>
@@ -424,12 +443,12 @@
        </StackPanel>
        <StackPanel x:Name="DataSection">
         <TextBlock Text="Данные и восстановление" Style="{StaticResource Heading}" FontSize="26"/>
-        <TextBlock Text="Приложение хранит настройки, историю и медиа рядом с программой. Для переноса закройте приложение и скопируйте всю папку." TextWrapping="Wrap" Margin="0,17"/>
+        <TextBlock x:Name="DataHelp" Text="Приложение хранит настройки, историю и медиа рядом с программой. Для переноса закройте приложение и скопируйте всю папку." TextWrapping="Wrap" Margin="0,17"/>
         <TextBlock x:Name="DataLocation" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
-        <Button Content="Открыть папку данных" Click="BrowseData" HorizontalAlignment="Left" Margin="0,18"/>
+        <Button x:Name="BrowseDataButton" Content="Открыть папку данных" Click="BrowseData" HorizontalAlignment="Left" Margin="0,18"/>
         <Border Style="{StaticResource Divider}"/>
         <TextBlock Style="{StaticResource Heading}" Text="Резервная копия"/>
-        <TextBlock Text="При повреждении истории или настроек программа предложит восстановить сохранённую копию при запуске. Исходные файлы останутся в папке данных." TextWrapping="Wrap" Margin="0,16"/>
+        <TextBlock x:Name="DataRecoveryHelp" Text="При повреждении истории или настроек программа предложит восстановить сохранённую копию при запуске. Исходные файлы останутся в папке данных." TextWrapping="Wrap" Margin="0,16"/>
         <Button x:Name="RestoreButton" Content="Вернуть предыдущие настройки пульта" Click="RestoreOptions" HorizontalAlignment="Left"/>
        </StackPanel>
       </Grid>

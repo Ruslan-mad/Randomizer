@@ -67,13 +67,21 @@ internal sealed record Preferences
         }
     }
 
-    public void Save(string file)
+    public bool Save(string file, bool includeDisplay = true)
     {
-        var json = JsonSerializer.SerializeToUtf8Bytes(this, new JsonSerializerOptions { WriteIndented = true });
+        var options = new JsonSerializerOptions { WriteIndented = true };
+        var document = JsonSerializer.SerializeToNode(this)!.AsObject();
+        if (!includeDisplay)
+        {
+            foreach (var key in new[] { nameof(Screen), nameof(AutoOpen), nameof(IntroOnOpen), nameof(HideCursor),
+                nameof(PreventSleep), nameof(Restore) })
+                document.Remove(key);
+        }
+        var json = JsonSerializer.SerializeToUtf8Bytes(document, options);
         if (File.Exists(file) && File.ReadAllBytes(file).AsSpan().SequenceEqual(json))
         {
             if (!File.Exists(file + ".bak")) File.Copy(file, file + ".bak");
-            return;
+            return false;
         }
         var temporary = file + ".tmp";
         using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -87,5 +95,6 @@ internal sealed record Preferences
             File.Move(temporary, file);
             if (!File.Exists(file + ".bak")) File.Copy(file, file + ".bak");
         }
+        return true;
     }
 }

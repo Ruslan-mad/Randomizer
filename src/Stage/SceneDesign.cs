@@ -8,7 +8,18 @@ public enum Backdrop { Theme, Solid, Gradient, Image, Video }
 public sealed record StageStyle(SceneTheme Theme, Backdrop Background = Backdrop.Theme,
     string Color = "#080A10", string EndColor = "#243D75", string? File = null,
     double Dim = 0, bool Cover = true, bool Loop = true, double Volume = 0,
-    bool Visible = true, bool Locked = false);
+    bool Visible = true, bool Locked = false, double OffsetX = 0, double OffsetY = 0)
+{
+    internal bool CanMoveBackdrop => Visible && !Locked && File is { Length: > 0 } &&
+        Background is Backdrop.Image or Backdrop.Video;
+
+    internal StageStyle WithBackdropOffset(double x, double y)
+    {
+        x = double.IsFinite(x) ? Math.Clamp(x, -StageArt.Board.Width * .45, StageArt.Board.Width * .45) : 0;
+        y = double.IsFinite(y) ? Math.Clamp(y, -StageArt.Board.Height * .45, StageArt.Board.Height * .45) : 0;
+        return OffsetX == x && OffsetY == y ? this : this with { OffsetX = x, OffsetY = y };
+    }
+}
 
 public sealed record StageLayer(Guid Id, string Name, string Kind, string Text, double X, double Y,
     double Width, double Height, string FontFamily = "Segoe UI", double FontSize = 96,
@@ -103,6 +114,13 @@ public sealed record SceneDesign(StageStyle Style, StageLayer[] Layers)
             premium ? GoldFont : neon ? NeonFont : "Arial Black", 770, ink,
             Bold: minimal || party, Gold: premium, Shadow: party ? 32 : 0, ShadowColor: "#FF494A",
             Glow: neon ? 28 : 0);
+        if (scene == StageScene.Summary)
+        {
+            var area = SummaryLayout.DisplayArea(null);
+            title = title with { Text = "ИТОГИ СЕССИИ" };
+            number = number with { X = area.X + area.Width / 2, Y = area.Y + area.Height / 2,
+                Width = area.Width, Height = area.Height };
+        }
         return new(new(theme), [title, number]);
     }
 }

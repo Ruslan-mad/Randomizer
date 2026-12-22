@@ -18,7 +18,7 @@ public partial class MainWindow
     private bool installing;
     private bool restartApproved;
     private bool repositoryChanged;
-    private string UpdateSettingsPath => Path.Combine(dataPath, "updates.json");
+    private string UpdateSettingsPath => Path.Combine(machinePath ?? dataPath, "updates.json");
     private static string ProgramFolder => Path.GetFullPath(AppContext.BaseDirectory);
     private static string DefaultRepository => typeof(MainWindow).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .FirstOrDefault(a => a.Key == "GitHubRepository")?.Value ?? "";
@@ -39,7 +39,7 @@ public partial class MainWindow
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException)
         {
             updateOptions = new("", false);
-            SetUpdateStatus("Настройки обновлений недоступны", "Проверьте Data/updates.json или укажите источник заново.", "AmberBrush");
+            SetUpdateStatus("Настройки обновлений недоступны", "Укажите источник обновлений заново.", "AmberBrush");
         }
         AutoCheck.IsChecked = updateOptions.CheckAtStartup;
         RepositoryBox.Text = updateOptions.Repository;
@@ -65,7 +65,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            SetUpdateStatus("Настройки обновлений не сохранены", $"Проверьте доступ к Data. {ex.Message}", "AmberBrush");
+            SetUpdateStatus("Настройки обновлений не сохранены", $"Проверьте доступ к папке настроек приложения. {ex.Message}", "AmberBrush");
             return false;
         }
     }
@@ -184,7 +184,7 @@ public partial class MainWindow
 
     private async void DownloadOrInstall(object sender, RoutedEventArgs e)
     {
-        if (closing || updateRequest != null || installing || repositoryChanged || updateRelease is not { } release ||
+        if (closing || projectTransition || updateRequest != null || installing || repositoryChanged || updateRelease is not { } release ||
             release.Repository != updateOptions.Repository) return;
         if (stagedUpdate == null)
         {
@@ -201,6 +201,21 @@ public partial class MainWindow
             SetUpdateStatus("Установка отложена", InstallBlocker() ?? "Не удалось сохранить настройки программы.", "AmberBrush");
             return;
         }
+        if (projectSession != null)
+        {
+            if (!ProjectIdle) return;
+            projectTransition = true;
+            Shell.IsEnabled = false;
+            try
+            {
+                if (!await FinishProjectAsync()) return;
+            }
+            finally
+            {
+                projectTransition = false;
+                Shell.IsEnabled = true;
+            }
+        }
         installing = true;
         IsEnabled = false;
         RefreshUpdateActions();
@@ -208,6 +223,7 @@ public partial class MainWindow
         {
             await PortableUpdate.StartAsync(stagedUpdate, release.Version);
             restartApproved = true;
+            projectCloseApproved = projectSession != null;
             Close();
         }
         catch (Exception ex)

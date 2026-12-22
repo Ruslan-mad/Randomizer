@@ -9,6 +9,7 @@
  <SolidColorBrush x:Key="AmberBrush" Color="#FFB814"/>
  <SolidColorBrush x:Key="Ink" Color="#F1F2F4"/>
  <SolidColorBrush x:Key="Stroke" Color="#747A7F"/>
+ <SolidColorBrush x:Key="OutputActivePill" Color="#103C31"/>
  <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#19563F"/>
  <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="#212527"/>
  <SolidColorBrush x:Key="{x:Static SystemColors.WindowTextBrushKey}" Color="#F1F2F4"/>
@@ -56,6 +57,21 @@
  <Style x:Key="Action" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
   <Setter Property="Background" Value="{StaticResource AccentBrush}"/><Setter Property="Foreground" Value="#081A15"/>
   <Setter Property="BorderThickness" Value="0"/><Setter Property="FontWeight" Value="SemiBold"/>
+ </Style>
+ <Style x:Key="OutputButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+  <Setter Property="Background" Value="{StaticResource Panel2Brush}"/>
+  <Setter Property="Padding" Value="10,0"/>
+  <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+  <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+  <Style.Triggers>
+   <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".78"/></Trigger>
+  </Style.Triggers>
+ </Style>
+ <Style x:Key="OutputPill" TargetType="Border">
+  <Setter Property="Width" Value="58"/><Setter Property="Height" Value="34"/>
+  <Setter Property="CornerRadius" Value="4"/><Setter Property="Background" Value="{StaticResource Ink}"/>
+  <Setter Property="TextElement.Foreground" Value="{StaticResource BgBrush}"/>
+  <Setter Property="TextElement.FontSize" Value="17"/><Setter Property="TextElement.FontWeight" Value="Bold"/>
  </Style>
  <Style TargetType="TextBox">
   <Setter Property="Background" Value="#1B1E20"/><Setter Property="BorderBrush" Value="{StaticResource Stroke}"/>

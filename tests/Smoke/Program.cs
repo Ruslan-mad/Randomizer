@@ -33,9 +33,37 @@ internal static partial class Program
         var root = Directory.CreateTempSubdirectory("Randomizer-Smoke-");
         try
         {
+            if (args is [_, "--editor-themes-only"])
+            {
+                CheckEditorThemes(root.FullName);
+                return 0;
+            }
+            if (args is [_, "--project-integration-only"])
+            {
+                CheckProjectIntegration(root.FullName);
+                return 0;
+            }
+            if (args is [_, var projectVideo, "--project-video-only"])
+            {
+                CheckProjectVideo(root.FullName, Path.GetFullPath(projectVideo));
+                return 0;
+            }
+            if (args is [_, "--theme-model-only"])
+            {
+                CheckThemeModel(root.FullName);
+                CheckBackdropPosition(root.FullName);
+                CheckLegacyLayerIds(root.FullName);
+                return 0;
+            }
+
             if (args is [_, "--neon-halo-only"])
             {
                 CheckNeonHalo();
+                return 0;
+            }
+            if (args is [_, "--output-buttons-only"])
+            {
+                CheckOutputButtons(root.FullName, capture: true);
                 return 0;
             }
             CheckSceneInvalidation(root.FullName);
@@ -45,6 +73,7 @@ internal static partial class Program
                 return 0;
             }
             string data = Path.Combine(root.FullName, "Data");
+            CheckOutputButtons(root.FullName, capture: false);
             CheckLegacyWeightedSettings(Path.Combine(root.FullName, "LegacyWeighted"));
             Open(data);
             var expected = CheckConsole(args.Length > 1 ? args[1] : null);
@@ -88,6 +117,9 @@ internal static partial class Program
             CheckSessionSummary(root.FullName);
             CheckAudio(root.FullName);
             CheckScenes(root.FullName);
+            CheckThemeModel(root.FullName);
+            CheckBackdropPosition(root.FullName);
+            CheckProjectIntegration(root.FullName);
             CheckNeonHalo();
             if (args.Length > 1) CheckVideo(root.FullName, Path.GetFullPath(args[1]));
             Console.WriteLine($"PASS  {screens}");

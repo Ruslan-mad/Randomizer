@@ -27,14 +27,17 @@ public sealed partial class SceneControl : FrameworkElement
         return fade;
     }
     private readonly SceneDesign? _card;
+    private readonly StageScene? _cardScene;
     private StageScene? _editing;
     private Window? _window;
     private SceneDesign? _design;
     private MediaPlayer? _player;
     private bool IsDisplayed => IsLoaded && IsVisible && _window?.WindowState != WindowState.Minimized;
     private bool IsBlack => Editing == null && (Controller.Frame.Blackout || Controller.Frame.Phase == ScenePhase.Black);
-    private StageScene CurrentScene => Editing ??
-        (Controller.Frame.ShowIntro || Controller.Frame.Phase == ScenePhase.Intro ? StageScene.Intro : StageScene.Draw);
+    private StageScene CurrentScene => Editing ?? _cardScene ?? ActiveScene;
+    private StageScene ActiveScene => Controller.Frame.ShowIntro || Controller.Frame.Phase == ScenePhase.Intro
+        ? StageScene.Intro
+        : Controller.Frame.SessionSummary ? StageScene.Summary : StageScene.Draw;
     internal StageScene? Editing
     {
         get => _editing;
@@ -50,10 +53,11 @@ public sealed partial class SceneControl : FrameworkElement
 
     public SceneControl(AppearanceController controller) : this(controller, null) { }
 
-    internal SceneControl(AppearanceController controller, SceneDesign? card)
+    internal SceneControl(AppearanceController controller, SceneDesign? card, StageScene? cardScene = null)
     {
         Controller = controller;
         _card = card;
+        _cardScene = cardScene;
         ClipToBounds = true;
         if (_card != null) return;
         Loaded += (_, _) =>
@@ -125,7 +129,7 @@ public sealed partial class SceneControl : FrameworkElement
     private void Refresh()
     {
         var f = Controller.Frame;
-        Animate(IsDisplayed && Editing == null && !IsBlack && !f.ShowIntro &&
+        Animate(IsDisplayed && Editing == null && !IsBlack && !f.ShowIntro && !f.SessionSummary &&
             (f.Phase is ScenePhase.Running or ScenePhase.Countdown ||
              f.Phase == ScenePhase.Winner && f.Clock.Elapsed.TotalSeconds < WinnerDuration(f)));
         _design = IsDisplayed && !IsBlack ? Controller.Design(CurrentScene) : null;
@@ -193,8 +197,9 @@ public sealed partial class SceneControl : FrameworkElement
         var theme = design.Style.Theme;
         var phase = sample ? ScenePhase.Winner : f.Phase;
         bool mode = !sample && f.Kind != "Numbers";
-        var count = sample ? 1 : phase == ScenePhase.Winner ? (mode ? f.Results.Count : f.Numbers.Count) : f.Count;
-        var celebration = !sample && !f.SessionSummary && f.Celebration && phase == ScenePhase.Winner && f.Seconds < 3 && scene == StageScene.Draw && count > 0;
+        bool summaryScene = scene == StageScene.Summary;
+        var count = sample ? summaryScene ? 12 : 1 : phase == ScenePhase.Winner ? (mode ? f.Results.Count : f.Numbers.Count) : f.Count;
+        var celebration = !sample && !summaryScene && f.Celebration && phase == ScenePhase.Winner && f.Seconds < 3 && scene == StageScene.Draw && count > 0;
         StageArt.Background(dc, Controller, design.Style);
         if ((!mode || f.SessionSummary) && count > 5 && scene == StageScene.Draw && phase != ScenePhase.Countdown)
         {
@@ -216,13 +221,11 @@ public sealed partial class SceneControl : FrameworkElement
             {
                 if (phase == ScenePhase.Countdown) Countdown(dc, l, f);
                 else if (mode) shown = DrawMode(dc, l, f);
-                else shown = Results(dc, l, theme, f, phase, count, sample);
+                else shown = Results(dc, l, theme, f, phase, count, sample, summaryScene);
             }
             else if (sample || scene == StageScene.Intro || phase != ScenePhase.Countdown)
             {
-                if (!sample && f.SessionSummary && scene == StageScene.Draw && l.Kind == "Text" && (l.Text == SceneDesign.Heading || l.Name == "Заголовок"))
-                    l = l with { Text = "ИТОГИ СЕССИИ" };
-                else if (l.Kind == "Text" && l.Text == SceneDesign.Heading)
+                if (!summaryScene && l.Kind == "Text" && l.Text == SceneDesign.Heading)
                 {
                     if (mode) l = l with { Text = f.Title == SceneDesign.Heading ? ModeTitle(f.Kind, phase, count) : f.Title };
                     else if (phase == ScenePhase.Running || phase == ScenePhase.Ready) l = l with { Text = "РОЗЫГРЫШ" };
@@ -237,7 +240,7 @@ public sealed partial class SceneControl : FrameworkElement
         }
         dc.Pop();
         dc.Pop();
-        if (shown && !sample && !f.SessionSummary && phase == ScenePhase.Winner && scene == StageScene.Draw)
+        if (shown && !sample && !summaryScene && phase == ScenePhase.Winner && scene == StageScene.Draw)
             WinnerRendered?.Invoke();
     }
 
@@ -289,7 +292,7 @@ public sealed partial class SceneControl : FrameworkElement
         return (columns, (count + columns - 1) / columns);
     }
 
-    private static bool Results(DrawingContext dc, StageLayer l, SceneTheme theme, SceneFrame f, ScenePhase phase, int count, bool sample)
+    private static bool Results(DrawingContext dc, StageLayer l, SceneTheme theme, SceneFrame f, ScenePhase phase, int count, bool sample, bool summaryScene)
     {
         if (count == 0) return false;
         bool running = phase == ScenePhase.Running;
@@ -301,11 +304,13 @@ public sealed partial class SceneControl : FrameworkElement
         string[] labels = [];
         if (phase == ScenePhase.Winner)
         {
-            labels = sample ? ["42"] : f.Numbers.Select(n => n.ToString(CultureInfo.InvariantCulture)).ToArray();
+            labels = sample
+                ? summaryScene ? ["7", "18", "24", "31", "42", "56", "63", "75", "81", "90", "104", "118"] : ["42"]
+                : f.Numbers.Select(n => n.ToString(CultureInfo.InvariantCulture)).ToArray();
             digits = labels.Max(s => s.Length);
         }
         var bounds = l.Bounds;
-        if (!sample && f.SessionSummary && count > 1)
+        if (summaryScene)
             bounds = SummaryLayout.DisplayArea(l);
         else if (count > 1)
         {
@@ -313,7 +318,7 @@ public sealed partial class SceneControl : FrameworkElement
             if (defaultSize)
                 bounds = new Rect(45, theme == SceneTheme.Minimal ? 354 : 310, 1830, count <= 3 && !f.GridLayout ? 402 : 681);
         }
-        var (cols, rows) = Layout(count, digits, f.GridLayout, bounds);
+        var (cols, rows) = Layout(count, digits, summaryScene || f.GridLayout, bounds);
         var cw = bounds.Width / cols;
         var ch = bounds.Height / rows;
         var ratio = l.FontFamily == SceneDesign.NeonFont ? 1.19 : premium ? .78 : .84;

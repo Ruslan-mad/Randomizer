@@ -275,7 +275,7 @@ public partial class MainWindow
         {
             state = Live.Pending;
         }
-        else if (!preferences.Restore && engine.Snapshot.Current != null)
+        else if (projectSession == null && !preferences.Restore && engine.Snapshot.Current != null)
             engine.NewSession();
         else RestoreWinner();
         UpdateControls();
@@ -415,8 +415,6 @@ public partial class MainWindow
         ProgressRow.Visibility = VisibleIf(running && options?.Mode == DrawMode.Timed);
         if (!active) TimeLeft.Text = "";
         IntroButton.IsEnabled = editable || state == Live.Replay || active || state == Live.Revealing;
-        IntroButton.BorderBrush = Frame.ShowIntro ? accent : ColorOf("Stroke");
-        IntroLabel.Text = Frame.ShowIntro ? "Скрыть заставку" : "Заставка";
         BlackLabel.Text = black ? "Вернуть сцену" : "Чёрный экран";
         BlackButton.Foreground = black ? amber : ink;
         StatusDot.Visibility = VisibleIf(black || active || Frame.ShowIntro || state is Live.Replay or Live.Pending);
@@ -453,6 +451,7 @@ public partial class MainWindow
         KeyLabel.Text = KeyName(preferences.Keys[0]);
         ShowAwayStatus();
         RefreshUpdateActions();
+        QueueProjectSave();
         if (HistoryPage.IsVisible) RefreshHistoryActions();
         if (store.BackupWarning is { } warning) Report(warning);
     }
@@ -708,6 +707,10 @@ public partial class MainWindow
         Frame.ShowIntro = !Frame.ShowIntro;
         UpdateControls();
     }
+
+    private void RenderIntroButton() =>
+        RenderOutputButton(IntroButton, IntroPill, IntroState, Frame.ShowIntro, "Заставка",
+            Frame.ShowIntro ? "Скрыть заставку" : "Показать заставку");
 
     private void ToggleTest(object sender, RoutedEventArgs e)
     {

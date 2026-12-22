@@ -12,6 +12,7 @@ public sealed partial class AppearanceEditorControl
     private readonly Canvas _outline = new() { IsHitTestVisible = false };
     private Point _origin;
     private StageLayer? _drag;
+    private StageStyle? _backdropDrag;
     private (int X, int Y) _handle;
     private object _gesture = new();
     private bool _snap = true;
@@ -72,25 +73,36 @@ public sealed partial class AppearanceEditorControl
     {
         if (!_controller.Undo(_scene, redo)) return;
         if (_selected != null && Selected == null) _selected = Design.Layers.LastOrDefault()?.Id;
-        ShowDesign();
+        ShowLayers();
         Focus();
     }
 
     private void Keys(object sender, KeyEventArgs e)
     {
-        if (Content != _main) return;
+        if (_body.Content != _main || _prompt.Content != null) return;
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.Z or Key.Y)
         {
             Undo(e.Key == Key.Y);
             e.Handled = true;
             return;
         }
-        if (e.OriginalSource is TextBox or ComboBox or Slider || Selected is not { Locked: false } l) return;
-        if (e.Key == Key.Delete) { Remove(l); e.Handled = true; return; }
+        if (e.OriginalSource is TextBox or ComboBox or Slider) return;
+        var layer = Selected;
+        if (e.Key == Key.Delete && layer is { Locked: false })
+        {
+            Remove(layer);
+            e.Handled = true;
+            return;
+        }
         var dx = e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0;
         var dy = e.Key == Key.Up ? -1 : e.Key == Key.Down ? 1 : 0;
         if (dx == 0 && dy == 0) return;
-        _controller.SetLayer(_scene, l with { X = l.X + dx * _controller.NudgeStep, Y = l.Y + dy * _controller.NudgeStep });
+        var step = _controller.NudgeStep;
+        if (layer is { Locked: false })
+            _controller.SetLayer(_scene, layer with { X = layer.X + dx * step, Y = layer.Y + dy * step });
+        else if (_selected == null && Design.Style.CanMoveBackdrop)
+            SetStyle(Design.Style.WithBackdropOffset(Design.Style.OffsetX + dx * step, Design.Style.OffsetY + dy * step));
+        else return;
         ShowLayers();
         e.Handled = true;
     }
@@ -130,20 +142,22 @@ public sealed partial class AppearanceEditorControl
         var icon = layer?.Kind switch { "Number" => "#", "Text" => "Т", _ => "▧" };
         var row = new DockPanel { Height = 41, Margin = new(4, 0, 3, 0) };
         if (layer?.Kind != "Number")
-            Place(row, Glyph(visible ? "\uE7B3" : "\uED1A", visible ? "Скрыть слой" : "Показать слой", () =>
+            Place(row, Glyph(visible ? "\uE7B3" : "\uED1A",
+                (visible ? "Скрыть " : "Показать ") + (layer == null ? "общий фон" : "слой"), () =>
             {
                 if (layer == null) SetStyle(Design.Style with { Visible = !visible });
                 else Update(l => l with { Visible = !l.Visible }, layer.Id);
                 ShowLayers();
             }, bare: true), Dock.Right);
         else Place(row, new Border { Width = 34, ToolTip = "Номер всегда виден во время розыгрыша" }, Dock.Right);
-        Place(row, Glyph(locked ? "\uE72E" : "\uE785", locked ? "Разблокировать" : "Заблокировать", () =>
+        Place(row, Glyph(locked ? "\uE72E" : "\uE785",
+            (locked ? "Разблокировать " : "Заблокировать ") + (layer == null ? "общий фон" : "слой"), () =>
         {
             if (layer == null) SetStyle(Design.Style with { Locked = !locked });
             else Update(l => l with { Locked = !l.Locked }, layer.Id);
             ShowLayers();
         }, locked, true), Dock.Right);
-        var select = Button(icon + "     " + (layer?.Name ?? "Фон"), () => Select(layer?.Id));
+        var select = Button(icon + "     " + (layer?.Name ?? "Общий фон"), () => Select(layer?.Id));
         select.HorizontalContentAlignment = HorizontalAlignment.Left;
         select.BorderThickness = new(0);
         select.Padding = new(9, 2, 3, 2);
@@ -163,7 +177,7 @@ public sealed partial class AppearanceEditorControl
     }
 
     private void SetStyle(StageStyle style, object? gesture = null) =>
-        _controller.Apply(_scene, Design with { Style = style }, gesture);
+        _controller.SetStyle(_scene, style, gesture);
 
     private static IEnumerable<(int X, int Y, Point Point)> Handles(StageLayer l)
     {
@@ -175,6 +189,15 @@ public sealed partial class AppearanceEditorControl
     private void Outline()
     {
         _outline.Children.Clear();
+        if (_selected == null && Design.Style.CanMoveBackdrop)
+        {
+            var backdrop = new Rectangle { Width = 1914, Height = 1074, Stroke = Accent,
+                StrokeThickness = 4, StrokeDashArray = [8, 6] };
+            Canvas.SetLeft(backdrop, 3);
+            Canvas.SetTop(backdrop, 3);
+            _outline.Children.Add(backdrop);
+            return;
+        }
         if (Selected is not { Visible: true } layer) return;
         void RectAt(Rect rect, bool handle)
         {
@@ -196,36 +219,64 @@ public sealed partial class AppearanceEditorControl
                 StrokeDashArray = [10, 7], Opacity = .8 });
     }
 
+    private StageLayer? LayerAt(Point p) => Design.Layers.LastOrDefault(x => x.Visible && x.Bounds.Contains(p));
+
     private void StartDrag(object sender, MouseButtonEventArgs e)
     {
-        var p = e.GetPosition(_stage);
+        if (!BeginDrag(e.GetPosition(_stage))) return;
+        _stage.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private bool BeginDrag(Point p)
+    {
         var l = Selected;
+        _drag = null;
+        _backdropDrag = null;
         _handle = (0, 0);
         if (l is { Locked: false, Visible: true })
         {
             var h = Handles(l).FirstOrDefault(h => (h.Point - p).Length < 26);
             _handle = (h.X, h.Y);
         }
-        if (_handle == (0, 0)) l = Design.Layers.LastOrDefault(x => x.Visible && x.Bounds.Contains(p));
+        if (_handle == (0, 0)) l = LayerAt(p);
         Select(l?.Id);
-        if (l == null || l.Locked) return;
-        _drag = l;
+        if (l is { Locked: true }) return false;
+        if (l == null)
+        {
+            if (!Design.Style.CanMoveBackdrop) return false;
+            _backdropDrag = Design.Style;
+            _stage.Cursor = Cursors.SizeAll;
+        }
+        else _drag = l;
         _origin = p;
         _gesture = new();
-        _stage.CaptureMouse();
-        e.Handled = true;
+        return true;
     }
 
-    private void MoveDrag(object sender, MouseEventArgs e)
+    private void MoveDrag(object sender, MouseEventArgs e) => MoveDragTo(e.GetPosition(_stage));
+
+    private void MoveDragTo(Point p)
     {
-        var p = e.GetPosition(_stage);
+        if (_backdropDrag is { } original)
+        {
+            var style = Design.Style;
+            if (style.CanMoveBackdrop && style.Background == original.Background && style.File == original.File)
+            {
+                var displacement = p - _origin;
+                SetStyle(style.WithBackdropOffset(original.OffsetX + displacement.X, original.OffsetY + displacement.Y), _gesture);
+            }
+            return;
+        }
         if (_drag is not { } l)
         {
             var h = Selected is { Locked: false, Visible: true } selected ?
                 Handles(selected).FirstOrDefault(h => (h.Point - p).Length < 26) : default;
+            var target = LayerAt(p);
             _stage.Cursor = (h.X, h.Y) switch
             {
-                (0, 0) => Design.Layers.Any(x => !x.Locked && x.Visible && x.Bounds.Contains(p)) ? Cursors.SizeAll : Cursors.Arrow,
+                (0, 0) => target is { Locked: false } ||
+                    target == null && _selected == null && Design.Style.CanMoveBackdrop ? Cursors.SizeAll : Cursors.Arrow,
                 (0, _) => Cursors.SizeNS, (_, 0) => Cursors.SizeWE,
                 _ => h.X == h.Y ? Cursors.SizeNWSE : Cursors.SizeNESW
             };
@@ -271,6 +322,7 @@ public sealed partial class AppearanceEditorControl
     private void EndDrag()
     {
         _drag = null;
+        _backdropDrag = null;
         ShowLayers();
     }
 }
